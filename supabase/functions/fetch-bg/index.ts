@@ -28,6 +28,13 @@ interface BGCredentials {
   password: string;
 }
 
+const getDefaultCredentials = (): BGCredentials | null => {
+  const username = Deno.env.get('BG_DEFAULT_USERNAME') ?? '';
+  const password = Deno.env.get('BG_DEFAULT_PASSWORD') ?? '';
+  if (!username.trim() || !password) return null;
+  return { username: username.trim(), password };
+};
+
 // Mapa de meses em português
 const MONTHS_PT: Record<string, number> = {
   'JAN': 0, 'FEV': 1, 'MAR': 2, 'ABR': 3, 'MAI': 4, 'JUN': 5,
@@ -334,11 +341,15 @@ Deno.serve(async (req) => {
 
     const cookieJar = new Map<string, string>();
 
-    const attemptedAuth = Boolean(credentials?.username && credentials?.password);
+    const fallbackCredentials = getDefaultCredentials();
+    const resolvedCredentials =
+      credentials?.username && credentials?.password ? credentials : fallbackCredentials ?? undefined;
+
+    const attemptedAuth = Boolean(resolvedCredentials?.username && resolvedCredentials?.password);
     let authSuccess = false;
 
     // If credentials provided, attempt Joomla login first.
-    if (credentials?.username && credentials?.password) {
+    if (resolvedCredentials?.username && resolvedCredentials?.password) {
       // O site usa Itemid específico para a tela de login; isso ajuda a manter o fluxo/return corretos.
       const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
       const loginPageRes = await fetchWithCookies(loginUrl, {
@@ -376,8 +387,8 @@ Deno.serve(async (req) => {
       }
 
       const params = new URLSearchParams();
-      params.set('username', credentials.username);
-      params.set('password', credentials.password);
+      params.set('username', resolvedCredentials.username);
+      params.set('password', resolvedCredentials.password);
       params.set('option', 'com_users');
       params.set('task', 'user.login');
       if (returnValue) params.set('return', returnValue);
@@ -442,9 +453,9 @@ Deno.serve(async (req) => {
           todayBG: null,
           lastBG: null,
           auth: { attempted: attemptedAuth, success: false },
-          error: credentials?.username
+          error: attemptedAuth
             ? 'Não foi possível autenticar (verifique usuário/senha).'
-            : 'A página exige login. Configure usuário e senha em Configurações.'
+            : 'A página exige login. Credenciais não configuradas.'
         } as BGResponse),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

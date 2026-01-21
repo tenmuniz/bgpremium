@@ -10,6 +10,13 @@ interface BGCredentials {
   password: string;
 }
 
+const getDefaultCredentials = (): BGCredentials | null => {
+  const username = Deno.env.get('BG_DEFAULT_USERNAME') ?? '';
+  const password = Deno.env.get('BG_DEFAULT_PASSWORD') ?? '';
+  if (!username.trim() || !password) return null;
+  return { username: username.trim(), password };
+};
+
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36';
 
@@ -190,8 +197,12 @@ Deno.serve(async (req) => {
     const origin = `${targetUrl.protocol}//${targetUrl.host}`;
     const cookieJar = new Map<string, string>();
 
-    if (credentials?.username && credentials?.password) {
-      await attemptJoomlaLogin(origin, cookieJar, credentials);
+    const fallbackCredentials = getDefaultCredentials();
+    const resolvedCredentials =
+      credentials?.username && credentials?.password ? credentials : fallbackCredentials ?? undefined;
+
+    if (resolvedCredentials?.username && resolvedCredentials?.password) {
+      await attemptJoomlaLogin(origin, cookieJar, resolvedCredentials);
     }
 
     // Load the file-page HTML (with cookies) – may require login.
@@ -218,9 +229,9 @@ Deno.serve(async (req) => {
     if (looksLikeLoginPage(html)) {
       return new Response(
         JSON.stringify({
-          error: credentials?.username
+          error: resolvedCredentials?.username
             ? 'Não foi possível autenticar (verifique usuário/senha).'
-            : 'A página exige login. Configure usuário e senha em Configurações.',
+            : 'A página exige login. Credenciais não configuradas.',
         }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
