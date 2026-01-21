@@ -23,6 +23,8 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
   const [url, setUrl] = useState(defaultUrl);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
 
+  const selectedDateStr = formatDate(selectedDate);
+
   const isSelectedDateToday = (() => {
     const now = new Date();
     return (
@@ -32,12 +34,19 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
     );
   })();
 
+  const matchedItems = (() => {
+    if (!result?.success) return [] as BGItem[];
+    return result.items
+      .filter((i) => i.date === selectedDateStr)
+      .filter((i) => (includeAdit ? true : !i.isAdit));
+  })();
+
   const handleCheck = async () => {
     setIsLoading(true);
     setResult(null);
 
     try {
-      const response = await fetchBGStatus(url, includeAdit, credentials, formatDate(selectedDate));
+      const response = await fetchBGStatus(url, includeAdit, credentials, selectedDateStr);
       setResult(response);
 
       if (response.success && response.auth?.attempted && response.auth.success) {
@@ -98,7 +107,7 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
         ) : (
           <>
             <Search className="w-5 h-5 mr-2" />
-            {isSelectedDateToday ? 'Verificar BG de Hoje' : `Verificar BG (${formatDate(selectedDate)})`}
+            {isSelectedDateToday ? 'Verificar BG de Hoje' : `Verificar BG (${selectedDateStr})`}
           </>
         )}
       </Button>
@@ -131,28 +140,47 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
           )}
           {result.success ? (
             <>
-              {result.todayBG ? (
+              {matchedItems.length > 0 ? (
                 <div className="space-y-4">
                   <div className="flex items-center justify-center gap-2">
                     <span className="status-badge status-published">
                       <span className="pulse-dot bg-success" />
-                      Publicado
+                      {isSelectedDateToday ? 'Publicado hoje' : 'Publicado'}
                     </span>
                   </div>
                   
-                  <div className="text-center">
-                    <p className="font-medium text-foreground">{result.todayBG.title}</p>
-                  </div>
+                  <div className="space-y-2">
+                    <p className="text-center text-sm text-muted-foreground">
+                      Documentos de <span className="font-medium text-foreground">{selectedDateStr}</span>
+                    </p>
 
-                  <Button
-                    onClick={() => handleOpenBG(result.todayBG!)}
-                    className="w-full h-12 bg-success hover:bg-success/90 text-success-foreground"
-                  >
-                    <ExternalLink className="w-4 h-4 mr-2" />
-                    {isSelectedDateToday
-                      ? 'Abrir BG de Hoje'
-                      : `Abrir BG (${result.todayBG?.date ?? formatDate(selectedDate)})`}
-                  </Button>
+                    <div className="space-y-2">
+                      {matchedItems.map((item) => (
+                        <div
+                          key={item.link}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {item.isAdit ? 'ADIT / Anexo' : 'BG'}
+                              {item.number ? ` • Nº ${item.number}` : ''}
+                            </p>
+                          </div>
+
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleOpenBG(item)}
+                            className="shrink-0"
+                          >
+                            <ExternalLink className="w-4 h-4 mr-2" />
+                            Abrir / Download
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -164,7 +192,7 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
                   </div>
                   
                   <p className="text-center text-sm text-muted-foreground">
-                    O BG de hoje ainda não está disponível na página.
+                    Nenhum documento foi encontrado para <span className="font-medium text-foreground">{selectedDateStr}</span>.
                   </p>
                 </div>
               )}
