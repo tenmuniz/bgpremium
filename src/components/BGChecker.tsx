@@ -239,7 +239,7 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
                                 size="sm"
                                 onClick={() => handleDirectDownload(item)}
                                 disabled={downloadingLink === item.link}
-                                className="h-9"
+                                 className="h-9 btn-download"
                               >
                                 {downloadingLink === item.link ? (
                                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -276,7 +276,7 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
                   <Button
                     variant="outline"
                       onClick={() => handleDirectDownload(result.lastBG!)}
-                    className="w-full h-11"
+                    className="w-full btn-download-lg"
                       disabled={downloadingLink === result.lastBG.link}
                   >
                       {downloadingLink === result.lastBG.link ? (
