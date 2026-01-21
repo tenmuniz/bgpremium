@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, ExternalLink, Settings, Clock, CheckCircle2, XCircle, Loader2, FileText } from 'lucide-react';
+import { Search, ExternalLink, Settings, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -7,6 +7,7 @@ import { fetchBGStatus, formatDate, BGItem, BGResponse, BGCredentials } from '@/
 import { SettingsDialog } from './SettingsDialog';
 import { toast } from 'sonner';
 import { BGDatePicker } from '@/components/BGDatePicker';
+import { supabase } from '@/integrations/supabase/client';
 
 interface BGCheckerProps {
   defaultUrl: string;
@@ -22,6 +23,7 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
   const [showSettings, setShowSettings] = useState(false);
   const [url, setUrl] = useState(defaultUrl);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
+  const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
 
   const selectedDateStr = formatDate(selectedDate);
 
@@ -69,6 +71,67 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
 
   const handleOpenBG = (item: BGItem) => {
     window.open(item.link, '_blank', 'noopener,noreferrer');
+  };
+
+  const extractFilenameFromDisposition = (contentDisposition: string | null): string | null => {
+    if (!contentDisposition) return null;
+    // Ex: attachment; filename="BG N.º 12.pdf"; filename*=UTF-8''BG%20N.%C2%BA%2012.pdf
+    const filenameStar = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+    if (filenameStar) {
+      try {
+        return decodeURIComponent(filenameStar.replace(/"/g, '').trim());
+      } catch {
+        return filenameStar.replace(/"/g, '').trim();
+      }
+    }
+    const filename = contentDisposition.match(/filename=([^;]+)/i)?.[1];
+    if (!filename) return null;
+    return filename.replace(/"/g, '').trim();
+  };
+
+  const handleDirectDownload = async (item: BGItem) => {
+    setDownloadingLink(item.link);
+    try {
+      const { data, error, response } = await supabase.functions.invoke('download-bg', {
+        body: { url: item.link, credentials }
+      });
+
+      if (error) {
+        toast.error('Falha no download direto', {
+          description: error.message || 'Não foi possível baixar o arquivo.'
+        });
+        return;
+      }
+
+      const blob = data as Blob;
+      if (!(blob instanceof Blob)) {
+        toast.error('Falha no download direto', {
+          description: 'Resposta inesperada do servidor.'
+        });
+        return;
+      }
+
+      const filename =
+        extractFilenameFromDisposition(response?.headers.get('content-disposition') ?? null) ??
+        `${item.title.replace(/\s+/g, ' ').trim()}.pdf`;
+
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+
+      toast.success('Download iniciado');
+    } catch (e) {
+      toast.error('Falha no download direto', {
+        description: e instanceof Error ? e.message : 'Erro desconhecido.'
+      });
+    } finally {
+      setDownloadingLink(null);
+    }
   };
 
   const handleUrlSave = (newUrl: string) => {
@@ -168,15 +231,30 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
                             </p>
                           </div>
 
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleOpenBG(item)}
-                            className="shrink-0"
-                          >
-                            <ExternalLink className="w-4 h-4 mr-2" />
-                            Abrir / Download
-                          </Button>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenBG(item)}
+                            >
+                              <ExternalLink className="w-4 h-4 mr-2" />
+                              Abrir
+                            </Button>
+
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleDirectDownload(item)}
+                              disabled={downloadingLink === item.link}
+                            >
+                              {downloadingLink === item.link ? (
+                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              ) : (
+                                <Download className="w-4 h-4 mr-2" />
+                              )}
+                              Download direto
+                            </Button>
+                          </div>
                         </div>
                       ))}
                     </div>
