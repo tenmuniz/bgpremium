@@ -16,6 +16,11 @@ export interface BGResponse {
   error?: string;
 }
 
+export interface BGCredentials {
+  username: string;
+  password: string;
+}
+
 // Gera URL base para o mês atual
 export function getMonthUrl(baseUrl: string, year: number, month: number): string {
   const monthNames = [
@@ -41,10 +46,14 @@ export function getMonthUrl(baseUrl: string, year: number, month: number): strin
   return url;
 }
 
-export async function fetchBGStatus(url: string, includeAdit: boolean = false): Promise<BGResponse> {
+export async function fetchBGStatus(
+  url: string,
+  includeAdit: boolean = false,
+  credentials?: BGCredentials
+): Promise<BGResponse> {
   try {
     const { data, error } = await supabase.functions.invoke('fetch-bg', {
-      body: { url, includeAdit }
+      body: { url, includeAdit, credentials }
     });
 
     if (error) {

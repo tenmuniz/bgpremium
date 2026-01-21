@@ -19,6 +19,11 @@ interface BGResponse {
   error?: string;
 }
 
+interface BGCredentials {
+  username: string;
+  password: string;
+}
+
 // Mapa de meses em português
 const MONTHS_PT: Record<string, number> = {
   'JAN': 0, 'FEV': 1, 'MAR': 2, 'ABR': 3, 'MAI': 4, 'JUN': 5,
@@ -134,7 +139,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { url, includeAdit = false } = await req.json();
+    const { url, includeAdit = false, credentials } = await req.json() as {
+      url?: string;
+      includeAdit?: boolean;
+      credentials?: BGCredentials;
+    };
 
     if (!url) {
       return new Response(
@@ -145,26 +154,190 @@ Deno.serve(async (req) => {
 
     console.log('Buscando BGs de:', url);
 
-    const response = await fetch(url, {
+    const targetUrl = new URL(url);
+    const origin = `${targetUrl.protocol}//${targetUrl.host}`;
+
+    const getSetCookie = (res: Response): string[] => {
+      // Deno may expose getSetCookie(); fallback to single header.
+      const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
+      const multi = anyHeaders.getSetCookie?.();
+      if (multi?.length) return multi;
+      const single = res.headers.get('set-cookie');
+      return single ? [single] : [];
+    };
+
+    const mergeCookies = (cookieJar: Map<string, string>, setCookieHeaders: string[]) => {
+      for (const raw of setCookieHeaders) {
+        // take only first "name=value" before ';'
+        const first = raw.split(';')[0]?.trim();
+        if (!first) continue;
+        const eq = first.indexOf('=');
+        if (eq <= 0) continue;
+        const name = first.slice(0, eq).trim();
+        const value = first.slice(eq + 1).trim();
+        if (!name) continue;
+        cookieJar.set(name, value);
+      }
+    };
+
+    const cookieHeader = (cookieJar: Map<string, string>) =>
+      Array.from(cookieJar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+
+    const fetchWithCookies = async (
+      input: string,
+      init: RequestInit & { cookieJar: Map<string, string> }
+    ): Promise<Response> => {
+      const { cookieJar, ...rest } = init;
+      const headers = new Headers(rest.headers ?? undefined);
+      const cookie = cookieHeader(cookieJar);
+      if (cookie) headers.set('Cookie', cookie);
+      const res = await fetch(input, { ...rest, headers });
+      mergeCookies(cookieJar, getSetCookie(res));
+      return res;
+    };
+
+    const followRedirects = async (
+      res: Response,
+      cookieJar: Map<string, string>,
+      max = 6
+    ): Promise<Response> => {
+      let current = res;
+      let i = 0;
+      while (
+        i < max &&
+        [301, 302, 303, 307, 308].includes(current.status)
+      ) {
+        const location = current.headers.get('location');
+        if (!location) break;
+        const nextUrl = new URL(location, origin).toString();
+        current = await fetchWithCookies(nextUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          cookieJar,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+          },
+        });
+        i++;
+      }
+      return current;
+    };
+
+    const looksLikeLoginPage = (html: string) =>
+      /name=["']password["']|option\s*=\s*com_users|task\s*=\s*user\.login/i.test(html);
+
+    const cookieJar = new Map<string, string>();
+
+    // If credentials provided, attempt Joomla login first.
+    if (credentials?.username && credentials?.password) {
+      const loginUrl = `${origin}/component/users/?view=login`;
+      const loginPageRes = await fetchWithCookies(loginUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        cookieJar,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
+      });
+      const loginPageHtml = await loginPageRes.text();
+
+      // Extract Joomla CSRF token: <input type="hidden" name="<random>" value="1" />
+      const tokenMatch = loginPageHtml.match(
+        /<input[^>]+type=["']hidden["'][^>]+name=["']([a-f0-9]{32})["'][^>]+value=["']1["'][^>]*>/i
+      );
+      const csrfTokenName = tokenMatch?.[1];
+
+      // Extract "return" if present (base64 encoded)
+      const returnMatch = loginPageHtml.match(
+        /<input[^>]+name=["']return["'][^>]+value=["']([^"']+)["'][^>]*>/i
+      );
+      const returnValue = returnMatch?.[1];
+
+      // Extract form action if present; otherwise use default login task URL.
+      const formActionMatch = loginPageHtml.match(/<form[^>]+action=["']([^"']+)["'][^>]*>/i);
+      const formAction = formActionMatch?.[1]
+        ? new URL(formActionMatch[1], origin).toString()
+        : `${origin}/index.php?option=com_users&task=user.login`;
+
+      if (!csrfTokenName) {
+        console.warn('Token CSRF não encontrado na página de login.');
+      }
+
+      const params = new URLSearchParams();
+      params.set('username', credentials.username);
+      params.set('password', credentials.password);
+      params.set('option', 'com_users');
+      params.set('task', 'user.login');
+      if (returnValue) params.set('return', returnValue);
+      if (csrfTokenName) params.set(csrfTokenName, '1');
+
+      const loginRes = await fetchWithCookies(formAction, {
+        method: 'POST',
+        redirect: 'manual',
+        cookieJar,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Origin': origin,
+          'Referer': loginUrl,
+        },
+        body: params.toString(),
+      });
+
+      // Follow redirects to ensure session cookie is established.
+      await followRedirects(loginRes, cookieJar);
+    }
+
+    const response = await fetchWithCookies(url, {
+      method: 'GET',
+      redirect: 'manual',
+      cookieJar,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
         'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      }
+      },
     });
 
-    if (!response.ok) {
-      console.error('Erro ao buscar página:', response.status);
+    const finalResponse = await followRedirects(response, cookieJar);
+
+    if (!finalResponse.ok) {
+      console.error('Erro ao buscar página:', finalResponse.status);
       return new Response(
         JSON.stringify({ 
           success: false, 
-          error: `Erro ao acessar a página: ${response.status}` 
+          error: `Erro ao acessar a página: ${finalResponse.status}` 
         } as BGResponse),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const html = await response.text();
+    const html = await finalResponse.text();
+
+    // If we got redirected to /component/users login or the HTML looks like a login page, signal auth issue.
+    if (looksLikeLoginPage(html)) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          items: [],
+          todayBG: null,
+          lastBG: null,
+          error: credentials?.username
+            ? 'Não foi possível autenticar (verifique usuário/senha).'
+            : 'A página exige login. Configure usuário e senha em Configurações.'
+        } as BGResponse),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const items = extractBGItems(html, url);
     
     console.log(`Encontrados ${items.length} itens de BG`);
