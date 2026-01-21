@@ -13,6 +13,10 @@ export interface BGResponse {
   items: BGItem[];
   todayBG: BGItem | null;
   lastBG: BGItem | null;
+  auth?: {
+    attempted: boolean;
+    success: boolean;
+  };
   error?: string;
 }
 
@@ -49,11 +53,12 @@ export function getMonthUrl(baseUrl: string, year: number, month: number): strin
 export async function fetchBGStatus(
   url: string,
   includeAdit: boolean = false,
-  credentials?: BGCredentials
+  credentials?: BGCredentials,
+  targetDate?: string
 ): Promise<BGResponse> {
   try {
     const { data, error } = await supabase.functions.invoke('fetch-bg', {
-      body: { url, includeAdit, credentials }
+      body: { url, includeAdit, credentials, targetDate }
     });
 
     if (error) {
@@ -82,10 +87,14 @@ export async function fetchBGStatus(
 
 // Formata data atual no padrão brasileiro
 export function formatTodayDate(): string {
+  return formatDate(new Date());
+}
+
+export function formatDate(date: Date): string {
   const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
-  const today = new Date();
-  const day = today.getDate().toString().padStart(2, '0');
-  const month = months[today.getMonth()];
-  const year = today.getFullYear();
+  const d = new Date(date);
+  const day = d.getDate().toString().padStart(2, '0');
+  const month = months[d.getMonth()];
+  const year = d.getFullYear();
   return `${day} ${month} ${year}`;
 }
