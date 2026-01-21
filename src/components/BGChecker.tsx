@@ -1,0 +1,185 @@
+import { useState } from 'react';
+import { Search, ExternalLink, Settings, Clock, CheckCircle2, XCircle, Loader2, FileText } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
+import { fetchBGStatus, formatTodayDate, BGItem, BGResponse } from '@/lib/bg-api';
+import { SettingsDialog } from './SettingsDialog';
+import { toast } from 'sonner';
+
+interface BGCheckerProps {
+  defaultUrl: string;
+  onUrlChange: (url: string) => void;
+}
+
+export function BGChecker({ defaultUrl, onUrlChange }: BGCheckerProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [result, setResult] = useState<BGResponse | null>(null);
+  const [includeAdit, setIncludeAdit] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [url, setUrl] = useState(defaultUrl);
+
+  const handleCheck = async () => {
+    setIsLoading(true);
+    setResult(null);
+
+    try {
+      const response = await fetchBGStatus(url, includeAdit);
+      setResult(response);
+
+      if (!response.success) {
+        toast.error('Erro ao verificar', {
+          description: response.error
+        });
+      }
+    } catch (error) {
+      toast.error('Erro de conexão', {
+        description: 'Não foi possível conectar ao servidor'
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleOpenBG = (item: BGItem) => {
+    window.open(item.link, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleUrlSave = (newUrl: string) => {
+    setUrl(newUrl);
+    onUrlChange(newUrl);
+    setResult(null);
+  };
+
+  return (
+    <div className="w-full max-w-md mx-auto space-y-6">
+      {/* Header com data */}
+      <div className="text-center space-y-1">
+        <p className="text-sm text-muted-foreground">Verificando para</p>
+        <p className="text-lg font-semibold text-foreground">{formatTodayDate()}</p>
+      </div>
+
+      {/* Botão principal */}
+      <Button
+        onClick={handleCheck}
+        disabled={isLoading}
+        className="btn-hero w-full h-16 text-lg rounded-xl"
+        size="lg"
+      >
+        {isLoading ? (
+          <>
+            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+            Verificando...
+          </>
+        ) : (
+          <>
+            <Search className="w-5 h-5 mr-2" />
+            Verificar BG de Hoje
+          </>
+        )}
+      </Button>
+
+      {/* Opção de incluir ADIT */}
+      <div className="flex items-center justify-center gap-3">
+        <Switch
+          id="include-adit"
+          checked={includeAdit}
+          onCheckedChange={setIncludeAdit}
+        />
+        <Label htmlFor="include-adit" className="text-sm text-muted-foreground cursor-pointer">
+          Incluir ADIT. BG
+        </Label>
+      </div>
+
+      {/* Resultado */}
+      {result && (
+        <div className="card-elevated p-6 space-y-4 animate-in fade-in-50 slide-in-from-bottom-4 duration-300">
+          {result.success ? (
+            <>
+              {result.todayBG ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-center gap-2">
+                    <span className="status-badge status-published">
+                      <span className="pulse-dot bg-success" />
+                      Publicado
+                    </span>
+                  </div>
+                  
+                  <div className="text-center">
+                    <p className="font-medium text-foreground">{result.todayBG.title}</p>
+                  </div>
+
+                  <Button
+                    onClick={() => handleOpenBG(result.todayBG!)}
+                    className="w-full h-12 bg-success hover:bg-success/90 text-success-foreground"
+                  >
+                    <ExternalLink className="w-4 h-4 mr-2" />
+                    Abrir BG de Hoje
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-center gap-2">
+                    <span className="status-badge status-pending">
+                      <Clock className="w-4 h-4" />
+                      Ainda não publicado
+                    </span>
+                  </div>
+                  
+                  <p className="text-center text-sm text-muted-foreground">
+                    O BG de hoje ainda não está disponível na página.
+                  </p>
+                </div>
+              )}
+
+              {/* Último BG disponível */}
+              {result.lastBG && (
+                <div className="pt-4 border-t border-border">
+                  <Button
+                    variant="outline"
+                    onClick={() => handleOpenBG(result.lastBG!)}
+                    className="w-full h-11"
+                  >
+                    <FileText className="w-4 h-4 mr-2" />
+                    Abrir Último BG ({result.lastBG.date})
+                  </Button>
+                </div>
+              )}
+
+              {/* Info de itens encontrados */}
+              <p className="text-xs text-center text-muted-foreground pt-2">
+                {result.items.length} item(s) encontrado(s) na página
+              </p>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-3 py-4">
+              <XCircle className="w-12 h-12 text-destructive" />
+              <p className="text-center text-destructive font-medium">Erro ao verificar</p>
+              <p className="text-center text-sm text-muted-foreground">{result.error}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Botão de configurações */}
+      <div className="flex justify-center pt-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowSettings(true)}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <Settings className="w-4 h-4 mr-2" />
+          Configurações
+        </Button>
+      </div>
+
+      <SettingsDialog
+        open={showSettings}
+        onOpenChange={setShowSettings}
+        currentUrl={url}
+        onSave={handleUrlSave}
+      />
+    </div>
+  );
+}
