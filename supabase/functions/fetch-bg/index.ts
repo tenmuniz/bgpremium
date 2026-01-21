@@ -16,6 +16,10 @@ interface BGResponse {
   items: BGItem[];
   todayBG: BGItem | null;
   lastBG: BGItem | null;
+  auth?: {
+    attempted: boolean;
+    success: boolean;
+  };
   error?: string;
 }
 
@@ -94,9 +98,9 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
   return items;
 }
 
-function findTodayBG(items: BGItem[], includeAdit: boolean): BGItem | null {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+function findBGForDate(items: BGItem[], targetDate: Date, includeAdit: boolean): BGItem | null {
+  const target = new Date(targetDate);
+  target.setHours(0, 0, 0, 0);
   
   for (const item of items) {
     if (!item.date) continue;
@@ -105,7 +109,7 @@ function findTodayBG(items: BGItem[], includeAdit: boolean): BGItem | null {
     const itemDate = parseDate(item.date);
     if (!itemDate) continue;
     
-    if (itemDate.getTime() === today.getTime()) {
+    if (itemDate.getTime() === target.getTime()) {
       return item;
     }
   }
@@ -139,10 +143,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { url, includeAdit = false, credentials } = await req.json() as {
+    const { url, includeAdit = false, credentials, targetDate } = await req.json() as {
       url?: string;
       includeAdit?: boolean;
       credentials?: BGCredentials;
+      targetDate?: string;
     };
 
     if (!url) {
@@ -231,6 +236,9 @@ Deno.serve(async (req) => {
       /name=["']password["']|option\s*=\s*com_users|task\s*=\s*user\.login/i.test(html);
 
     const cookieJar = new Map<string, string>();
+
+    const attemptedAuth = Boolean(credentials?.username && credentials?.password);
+    let authSuccess = false;
 
     // If credentials provided, attempt Joomla login first.
     if (credentials?.username && credentials?.password) {
@@ -322,6 +330,11 @@ Deno.serve(async (req) => {
 
     const html = await finalResponse.text();
 
+    // If login was attempted and we can access a non-login page now, treat as auth success.
+    if (attemptedAuth && !looksLikeLoginPage(html)) {
+      authSuccess = true;
+    }
+
     // If we got redirected to /component/users login or the HTML looks like a login page, signal auth issue.
     if (looksLikeLoginPage(html)) {
       return new Response(
@@ -330,6 +343,7 @@ Deno.serve(async (req) => {
           items: [],
           todayBG: null,
           lastBG: null,
+          auth: { attempted: attemptedAuth, success: false },
           error: credentials?.username
             ? 'Não foi possível autenticar (verifique usuário/senha).'
             : 'A página exige login. Configure usuário e senha em Configurações.'
@@ -342,14 +356,28 @@ Deno.serve(async (req) => {
     
     console.log(`Encontrados ${items.length} itens de BG`);
 
-    const todayBG = findTodayBG(items, includeAdit);
+    const resolvedTarget = (() => {
+      if (typeof targetDate === 'string' && targetDate.trim()) {
+        const parsed = parseDate(targetDate.trim());
+        if (parsed) {
+          parsed.setHours(0, 0, 0, 0);
+          return parsed;
+        }
+      }
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      return d;
+    })();
+
+    const todayBG = findBGForDate(items, resolvedTarget, includeAdit);
     const lastBG = findLastBG(items, includeAdit);
 
     const result: BGResponse = {
       success: true,
       items,
       todayBG,
-      lastBG
+      lastBG,
+      auth: { attempted: attemptedAuth, success: authSuccess }
     };
 
     return new Response(

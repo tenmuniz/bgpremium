@@ -3,9 +3,10 @@ import { Search, ExternalLink, Settings, Clock, CheckCircle2, XCircle, Loader2, 
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { fetchBGStatus, formatTodayDate, BGItem, BGResponse, BGCredentials } from '@/lib/bg-api';
+import { fetchBGStatus, formatDate, BGItem, BGResponse, BGCredentials } from '@/lib/bg-api';
 import { SettingsDialog } from './SettingsDialog';
 import { toast } from 'sonner';
+import { BGDatePicker } from '@/components/BGDatePicker';
 
 interface BGCheckerProps {
   defaultUrl: string;
@@ -20,14 +21,19 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
   const [includeAdit, setIncludeAdit] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [url, setUrl] = useState(defaultUrl);
+  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
 
   const handleCheck = async () => {
     setIsLoading(true);
     setResult(null);
 
     try {
-      const response = await fetchBGStatus(url, includeAdit, credentials);
+      const response = await fetchBGStatus(url, includeAdit, credentials, formatDate(selectedDate));
       setResult(response);
+
+      if (response.success && response.auth?.attempted && response.auth.success) {
+        toast.success('Login realizado com sucesso');
+      }
 
       if (!response.success) {
         toast.error('Erro ao verificar', {
@@ -63,7 +69,9 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
       {/* Header com data */}
       <div className="text-center space-y-1">
         <p className="text-sm text-muted-foreground">Verificando para</p>
-        <p className="text-lg font-semibold text-foreground">{formatTodayDate()}</p>
+        <div className="pt-2">
+          <BGDatePicker value={selectedDate} onChange={setSelectedDate} />
+        </div>
       </div>
 
       {/* Botão principal */}
