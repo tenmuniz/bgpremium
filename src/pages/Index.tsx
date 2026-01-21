@@ -1,5 +1,6 @@
 import { BGChecker } from '@/components/BGChecker';
-import bgBadge from '@/assets/bg-badge-final.png';
+import bgBadge from '@/assets/bg-badge-hero-transparent.png';
+import { BGBadgeImage } from '@/components/BGBadgeImage';
 
 const Index = () => {
   return (
@@ -8,13 +9,10 @@ const Index = () => {
       <header className="pt-8 pb-4 px-4">
         <div className="max-w-md mx-auto text-center space-y-3">
           <div className="flex items-center justify-center gap-3">
-            <img
+            <BGBadgeImage
               src={bgBadge}
               alt="Boletim Geral"
-              className="h-24 w-24 object-contain drop-shadow-lg"
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
+              className="h-32 w-32 object-contain drop-shadow-xl animate-in zoom-in-50 fade-in duration-700"
             />
           </div>
           <div>
