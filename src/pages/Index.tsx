@@ -1,5 +1,5 @@
 import { BGChecker } from '@/components/BGChecker';
-import bgBadge from '@/assets/bg-badge-app.png';
+import bgBadge from '@/assets/bg-badge-app-transparent.png';
 
 const Index = () => {
   return (
@@ -11,7 +11,7 @@ const Index = () => {
             <img
               src={bgBadge}
               alt="Boletim Geral"
-              className="h-20 w-20 object-contain drop-shadow-lg"
+              className="h-24 w-24 object-contain drop-shadow-lg"
               loading="eager"
               fetchPriority="high"
               decoding="async"
