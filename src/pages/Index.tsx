@@ -8,11 +8,11 @@ const Index = () => {
       <header className="pt-8 pb-4 px-4">
         <div className="max-w-md mx-auto text-center space-y-3">
           <div className="flex items-center justify-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center shadow-lg overflow-hidden">
+            <div className="w-14 h-14 rounded-xl bg-primary flex items-center justify-center shadow-lg overflow-hidden">
               <img
                 src={bgBadge}
                 alt="Boletim Geral"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain p-1"
                 loading="eager"
               />
             </div>
