@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Shield } from 'lucide-react';
 import { BGChecker } from '@/components/BGChecker';
+import type { BGCredentials } from '@/lib/bg-api';
 
 const DEFAULT_URL = 'https://www.pm.pa.gov.br/bg-e-adit/category/2154-janeiro.html';
 const STORAGE_KEY = 'pmpa-bg-url';
+const CREDENTIALS_KEY = 'pmpa-bg-credentials';
 
 const Index = () => {
   const [url, setUrl] = useState(() => {
@@ -11,9 +13,30 @@ const Index = () => {
     return saved || DEFAULT_URL;
   });
 
+  const [credentials, setCredentials] = useState<BGCredentials | undefined>(() => {
+    try {
+      const raw = localStorage.getItem(CREDENTIALS_KEY);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw) as BGCredentials;
+      if (!parsed?.username || !parsed?.password) return undefined;
+      return parsed;
+    } catch {
+      return undefined;
+    }
+  });
+
   const handleUrlChange = (newUrl: string) => {
     setUrl(newUrl);
     localStorage.setItem(STORAGE_KEY, newUrl);
+  };
+
+  const handleCredentialsChange = (next?: BGCredentials) => {
+    setCredentials(next);
+    if (!next) {
+      localStorage.removeItem(CREDENTIALS_KEY);
+      return;
+    }
+    localStorage.setItem(CREDENTIALS_KEY, JSON.stringify(next));
   };
 
   return (
@@ -39,7 +62,12 @@ const Index = () => {
 
       {/* Main content */}
       <main className="flex-1 flex items-start justify-center px-4 pt-8 pb-12">
-        <BGChecker defaultUrl={url} onUrlChange={handleUrlChange} />
+        <BGChecker
+          defaultUrl={url}
+          onUrlChange={handleUrlChange}
+          credentials={credentials}
+          onCredentialsChange={handleCredentialsChange}
+        />
       </main>
 
       {/* Footer */}
@@ -49,7 +77,7 @@ const Index = () => {
             Ferramenta de uso pessoal para verificação rápida do Boletim Geral.
           </p>
           <p className="text-xs text-muted-foreground">
-            Não armazena credenciais. Utilize sua sessão autenticada no navegador.
+            Se configurado, pode usar credenciais salvas neste dispositivo para autenticar e buscar automaticamente.
           </p>
         </div>
       </footer>

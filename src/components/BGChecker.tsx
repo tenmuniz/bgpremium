@@ -3,16 +3,18 @@ import { Search, ExternalLink, Settings, Clock, CheckCircle2, XCircle, Loader2, 
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { fetchBGStatus, formatTodayDate, BGItem, BGResponse } from '@/lib/bg-api';
+import { fetchBGStatus, formatTodayDate, BGItem, BGResponse, BGCredentials } from '@/lib/bg-api';
 import { SettingsDialog } from './SettingsDialog';
 import { toast } from 'sonner';
 
 interface BGCheckerProps {
   defaultUrl: string;
   onUrlChange: (url: string) => void;
+  credentials?: BGCredentials;
+  onCredentialsChange: (credentials?: BGCredentials) => void;
 }
 
-export function BGChecker({ defaultUrl, onUrlChange }: BGCheckerProps) {
+export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsChange }: BGCheckerProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
   const [includeAdit, setIncludeAdit] = useState(false);
@@ -24,7 +26,7 @@ export function BGChecker({ defaultUrl, onUrlChange }: BGCheckerProps) {
     setResult(null);
 
     try {
-      const response = await fetchBGStatus(url, includeAdit);
+      const response = await fetchBGStatus(url, includeAdit, credentials);
       setResult(response);
 
       if (!response.success) {
@@ -48,6 +50,11 @@ export function BGChecker({ defaultUrl, onUrlChange }: BGCheckerProps) {
   const handleUrlSave = (newUrl: string) => {
     setUrl(newUrl);
     onUrlChange(newUrl);
+    setResult(null);
+  };
+
+  const handleCredentialsSave = (next?: BGCredentials) => {
+    onCredentialsChange(next);
     setResult(null);
   };
 
@@ -179,6 +186,8 @@ export function BGChecker({ defaultUrl, onUrlChange }: BGCheckerProps) {
         onOpenChange={setShowSettings}
         currentUrl={url}
         onSave={handleUrlSave}
+        credentials={credentials}
+        onSaveCredentials={handleCredentialsSave}
       />
     </div>
   );
