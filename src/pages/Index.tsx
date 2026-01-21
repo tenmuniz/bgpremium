@@ -14,10 +14,13 @@ const Index = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-foreground">
-              Verificador de BG
+              Consulta BG
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Polícia Militar do Pará
+              20ª Companhia Independente · PMPA
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Boletim Geral – Acesso Rápido
             </p>
           </div>
         </div>
