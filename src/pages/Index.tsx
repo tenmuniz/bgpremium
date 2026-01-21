@@ -4,15 +4,9 @@ import { BGChecker } from '@/components/BGChecker';
 import type { BGCredentials } from '@/lib/bg-api';
 
 const DEFAULT_URL = 'https://www.pm.pa.gov.br/bg-e-adit/category/2154-janeiro.html';
-const STORAGE_KEY = 'pmpa-bg-url';
 const CREDENTIALS_KEY = 'pmpa-bg-credentials';
 
 const Index = () => {
-  const [url, setUrl] = useState(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved || DEFAULT_URL;
-  });
-
   const [credentials, setCredentials] = useState<BGCredentials | undefined>(() => {
     try {
       const raw = localStorage.getItem(CREDENTIALS_KEY);
@@ -24,11 +18,6 @@ const Index = () => {
       return undefined;
     }
   });
-
-  const handleUrlChange = (newUrl: string) => {
-    setUrl(newUrl);
-    localStorage.setItem(STORAGE_KEY, newUrl);
-  };
 
   const handleCredentialsChange = (next?: BGCredentials) => {
     setCredentials(next);
@@ -63,8 +52,6 @@ const Index = () => {
       {/* Main content */}
       <main className="flex-1 flex items-start justify-center px-4 pt-8 pb-12">
         <BGChecker
-          defaultUrl={url}
-          onUrlChange={handleUrlChange}
           credentials={credentials}
           onCredentialsChange={handleCredentialsChange}
         />

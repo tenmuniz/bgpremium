@@ -3,25 +3,22 @@ import { Search, Settings, Clock, XCircle, Loader2, FileText, Download } from 'l
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { fetchBGStatus, formatDate, BGItem, BGResponse, BGCredentials } from '@/lib/bg-api';
+import { fetchBGStatus, formatDate, BGItem, BGResponse, BGCredentials, getCategoryUrlForDate } from '@/lib/bg-api';
 import { SettingsDialog } from './SettingsDialog';
 import { toast } from 'sonner';
 import { BGDatePicker } from '@/components/BGDatePicker';
 import { supabase } from '@/integrations/supabase/client';
 
 interface BGCheckerProps {
-  defaultUrl: string;
-  onUrlChange: (url: string) => void;
   credentials?: BGCredentials;
   onCredentialsChange: (credentials?: BGCredentials) => void;
 }
 
-export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsChange }: BGCheckerProps) {
+export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
   const [includeAdit, setIncludeAdit] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [url, setUrl] = useState(defaultUrl);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
 
@@ -48,7 +45,8 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
     setResult(null);
 
     try {
-      const response = await fetchBGStatus(url, includeAdit, credentials, selectedDateStr);
+      const monthUrl = getCategoryUrlForDate(selectedDate);
+      const response = await fetchBGStatus(monthUrl, includeAdit, credentials, selectedDateStr);
       setResult(response);
 
       if (response.success && response.auth?.attempted && response.auth.success) {
@@ -128,12 +126,6 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
     } finally {
       setDownloadingLink(null);
     }
-  };
-
-  const handleUrlSave = (newUrl: string) => {
-    setUrl(newUrl);
-    onUrlChange(newUrl);
-    setResult(null);
   };
 
   const handleCredentialsSave = (next?: BGCredentials) => {
@@ -328,8 +320,6 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
       <SettingsDialog
         open={showSettings}
         onOpenChange={setShowSettings}
-        currentUrl={url}
-        onSave={handleUrlSave}
         credentials={credentials}
         onSaveCredentials={handleCredentialsSave}
       />

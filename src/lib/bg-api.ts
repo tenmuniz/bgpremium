@@ -25,29 +25,42 @@ export interface BGCredentials {
   password: string;
 }
 
-// Gera URL base para o mês atual
-export function getMonthUrl(baseUrl: string, year: number, month: number): string {
-  const monthNames = [
-    'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho',
-    'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'
-  ];
-  
-  // Padrão esperado: https://www.pm.pa.gov.br/bg-e-adit/category/XXXX-mes.html
-  // Onde XXXX é um ID que varia por ano/mês
-  
-  // Por enquanto, substitui o mês na URL se possível
-  const monthName = monthNames[month];
-  let url = baseUrl;
-  
-  // Tenta substituir mês na URL
-  for (const m of monthNames) {
-    if (url.toLowerCase().includes(m)) {
-      url = url.replace(new RegExp(m, 'i'), monthName);
-      break;
-    }
-  }
-  
-  return url;
+const MONTH_SLUGS = [
+  'janeiro',
+  'fevereiro',
+  'marco',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
+] as const;
+
+/**
+ * Monta a URL da categoria do mês no site da PMPA.
+ * Padrão observado (2026): 2154-janeiro, 2155-fevereiro, ...
+ * Para manter a UX simples, inferimos o ID como base + índice do mês.
+ */
+export function getCategoryUrlForMonth(year: number, monthIndex0: number): string {
+  const safeMonth = Math.min(11, Math.max(0, monthIndex0));
+  const slug = MONTH_SLUGS[safeMonth];
+
+  // Base conhecida para 2026 (Jan = 2154). Caso mude no futuro, ainda dá pra ajustar aqui.
+  const baseIdByYear: Record<number, number> = {
+    2026: 2154,
+  };
+  const baseId = baseIdByYear[year] ?? 2154;
+
+  const categoryId = baseId + safeMonth;
+  return `https://www.pm.pa.gov.br/bg-e-adit/category/${categoryId}-${slug}.html`;
+}
+
+export function getCategoryUrlForDate(date: Date): string {
+  return getCategoryUrlForMonth(date.getFullYear(), date.getMonth());
 }
 
 export async function fetchBGStatus(

@@ -17,8 +17,6 @@ import type { BGCredentials } from '@/lib/bg-api';
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  currentUrl: string;
-  onSave: (url: string) => void;
   credentials?: BGCredentials;
   onSaveCredentials: (credentials?: BGCredentials) => void;
 }
@@ -26,35 +24,14 @@ interface SettingsDialogProps {
 export function SettingsDialog({
   open,
   onOpenChange,
-  currentUrl,
-  onSave,
   credentials,
   onSaveCredentials,
 }: SettingsDialogProps) {
-  const [url, setUrl] = useState(currentUrl);
   const [username, setUsername] = useState(credentials?.username ?? '');
   const [password, setPassword] = useState(credentials?.password ?? '');
   const [rememberCredentials, setRememberCredentials] = useState(Boolean(credentials));
 
   const handleSave = () => {
-    if (!url.trim()) {
-      toast.error('URL inválida', {
-        description: 'Informe a URL da página de BGs'
-      });
-      return;
-    }
-
-    try {
-      new URL(url);
-    } catch {
-      toast.error('URL inválida', {
-        description: 'A URL informada não é válida'
-      });
-      return;
-    }
-
-    onSave(url.trim());
-
     if (rememberCredentials) {
       if (!username.trim() || !password) {
         toast.error('Credenciais incompletas', {
@@ -72,37 +49,17 @@ export function SettingsDialog({
     toast.success('Configurações salvas');
   };
 
-  const handleReset = () => {
-    const defaultUrl = 'https://www.pm.pa.gov.br/bg-e-adit/category/2154-janeiro.html';
-    setUrl(defaultUrl);
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Configurações</DialogTitle>
           <DialogDescription>
-            Configure a URL da página de Boletins Gerais para verificação.
+            Configure suas credenciais para permitir a busca automática.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="bg-url">URL da Página de BGs</Label>
-            <Input
-              id="bg-url"
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://www.pm.pa.gov.br/bg-e-adit/category/..."
-              className="font-mono text-sm"
-            />
-            <p className="text-xs text-muted-foreground">
-              Informe a URL da página do mês atual no site da PMPA.
-            </p>
-          </div>
-
           <div className="rounded-lg border border-border/60 p-4 space-y-3">
             <div className="flex items-center justify-between gap-4">
               <div className="space-y-0.5">
@@ -152,20 +109,9 @@ export function SettingsDialog({
               </p>
             </div>
           </div>
-
-          <div className="bg-muted/50 rounded-lg p-3 text-xs text-muted-foreground space-y-1">
-            <p><strong>Dica:</strong> A URL geralmente segue o padrão:</p>
-            <code className="block bg-muted px-2 py-1 rounded text-xs break-all">
-              https://www.pm.pa.gov.br/bg-e-adit/category/XXXX-mes.html
-            </code>
-            <p className="pt-1">Onde XXXX é o ID da categoria e "mes" é o nome do mês em português.</p>
-          </div>
         </div>
 
         <DialogFooter className="flex-col sm:flex-row gap-2">
-          <Button variant="outline" onClick={handleReset} className="w-full sm:w-auto">
-            Restaurar Padrão
-          </Button>
           <Button onClick={handleSave} className="w-full sm:w-auto">
             Salvar
           </Button>
