@@ -1,5 +1,5 @@
-import { Shield } from 'lucide-react';
 import { BGChecker } from '@/components/BGChecker';
+import bgBadge from '@/assets/bg-badge.png';
 
 const Index = () => {
   return (
@@ -8,8 +8,13 @@ const Index = () => {
       <header className="pt-8 pb-4 px-4">
         <div className="max-w-md mx-auto text-center space-y-3">
           <div className="flex items-center justify-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center shadow-lg">
-              <Shield className="w-7 h-7 text-primary-foreground" />
+            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center shadow-lg overflow-hidden">
+              <img
+                src={bgBadge}
+                alt="Boletim Geral"
+                className="w-full h-full object-cover"
+                loading="eager"
+              />
             </div>
           </div>
           <div>
