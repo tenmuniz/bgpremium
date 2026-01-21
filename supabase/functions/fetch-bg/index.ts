@@ -65,6 +65,31 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
     // Evita falsos positivos como "GABGOV" (contém "BG" no meio)
     /(?:^|\b)(?:ADIT\.?\s*)?BG\b/i.test(t) && /\bN\.?\s*º?\s*\d+/i.test(t);
 
+  const deriveTitleFromLink = (rawLink: string) => {
+    try {
+      const u = new URL(rawLink, baseUrl);
+      const last = u.pathname.split('/').filter(Boolean).pop() ?? '';
+      const slug = last.replace(/\.html?$/i, '');
+      const decoded = decodeURIComponent(slug);
+      return decoded.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    } catch {
+      const cleaned = rawLink.split('#')[0]?.split('?')[0] ?? rawLink;
+      const last = cleaned.split('/').filter(Boolean).pop() ?? cleaned;
+      const slug = last.replace(/\.html?$/i, '');
+      try {
+        return decodeURIComponent(slug).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      } catch {
+        return slug.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      }
+    }
+  };
+
+  const looksLikeBGSlug = (rawLink: string) => {
+    // Ex.: .../file/41101-bg-n-2-de-6-jan-2026.html
+    // Ex.: .../file/41134-adit-bg-n-12-i-de-20-jan-2026-ordens-de-servico.html
+    return /\/bg-e-adit\/file\//i.test(rawLink) && /(?:^|[\/-])(?:adit-)?bg-n-?\d+/i.test(rawLink);
+  };
+
   const MONTHS_SLUG: Record<string, string> = {
     jan: 'JAN',
     fev: 'FEV',
@@ -97,13 +122,22 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
   const seen = new Set<string>();
 
   const pushItem = (titleRaw: string, rawLink: string) => {
-    const title = decodeHtml(titleRaw);
-    if (!isLikelyBGTitle(title)) return;
+    let title = decodeHtml(titleRaw);
 
-    const isAdit = /ADIT\.?\s*BG\b/i.test(title);
+    // Alguns links de BG no template podem vir com texto genérico (ex.: "Download")
+    // Nesse caso, tentamos derivar um título a partir do slug do link.
+    if (!isLikelyBGTitle(title)) {
+      if (!looksLikeBGSlug(rawLink)) return;
+      const derived = deriveTitleFromLink(rawLink);
+      // Monta um título "melhor" para exibição e para extrações (data/número/isAdit)
+      // mantendo a info do slug.
+      title = derived;
+    }
+
+    const isAdit = /ADIT\.?\s*BG\b/i.test(title) || /(?:^|[\/-])adit[-_]/i.test(rawLink);
 
     // Extrai número do BG
-    const numberMatch = title.match(/BG\s*N\.?\s*º?\s*(\d+)/i);
+    const numberMatch = title.match(/BG\s*N\.?\s*º?\s*(\d+)/i) || rawLink.match(/\bbg-n-?(\d+)\b/i);
     const number = numberMatch ? numberMatch[1] : null;
 
     // Extrai data (primeiro pelo título, depois tenta pelo slug do link)
