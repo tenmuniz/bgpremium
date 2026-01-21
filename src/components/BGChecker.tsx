@@ -109,6 +109,17 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
       {/* Resultado */}
       {result && (
         <div className="card-elevated p-6 space-y-4 animate-in fade-in-50 slide-in-from-bottom-4 duration-300">
+          {result.auth?.attempted && (
+            <p
+              className={
+                result.auth.success
+                  ? 'text-sm font-medium text-success text-center'
+                  : 'text-sm font-medium text-destructive text-center'
+              }
+            >
+              {result.auth.success ? 'Login realizado com sucesso' : 'Falha no login (verifique usuário/senha)'}
+            </p>
+          )}
           {result.success ? (
             <>
               {result.todayBG ? (

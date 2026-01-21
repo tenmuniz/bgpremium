@@ -50,31 +50,37 @@ function parseDate(dateStr: string): Date | null {
 
 function extractBGItems(html: string, baseUrl: string): BGItem[] {
   const items: BGItem[] = [];
-  
-  // Procura por links de BG no HTML
-  // Padrão típico: <a href="...">BG N.º 12, de 20 JAN 2026</a>
-  const linkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>([^<]*(?:BG|ADIT)[^<]*)<\/a>/gi;
-  
-  let match;
-  while ((match = linkRegex.exec(html)) !== null) {
-    const rawLink = match[1];
-    const title = match[2].trim();
-    
-    // Ignora se não for um BG válido
-    if (!title.match(/BG|Boletim/i)) continue;
-    
-    // Extrai informações
-    const isAdit = /ADIT\.?\s*BG/i.test(title);
-    
-    // Extrai número do BG
-    const numberMatch = title.match(/N\.?º?\s*(\d+)/i);
-    const number = numberMatch ? numberMatch[1] : null;
-    
-    // Extrai data
-    const dateMatch = title.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/i);
-    const dateStr = dateMatch ? `${dateMatch[1]} ${dateMatch[2].toUpperCase()} ${dateMatch[3]}` : null;
-    
-    // Constrói URL completa
+
+  const decodeHtml = (s: string) =>
+    s
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#039;/gi, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isLikelyBGTitle = (t: string) =>
+    // Evita falsos positivos como "GABGOV" (contém "BG" no meio)
+    /(?:^|\b)(?:ADIT\.?\s*)?BG\b/i.test(t) && /\bN\.?\s*º?\s*\d+/i.test(t);
+
+  const MONTHS_SLUG: Record<string, string> = {
+    jan: 'JAN',
+    fev: 'FEV',
+    mar: 'MAR',
+    abr: 'ABR',
+    mai: 'MAI',
+    jun: 'JUN',
+    jul: 'JUL',
+    ago: 'AGO',
+    set: 'SET',
+    out: 'OUT',
+    nov: 'NOV',
+    dez: 'DEZ',
+  };
+
+  const normalizeLink = (rawLink: string) => {
     let link = rawLink;
     if (!link.startsWith('http')) {
       const urlObj = new URL(baseUrl);
@@ -85,16 +91,63 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
         link = `${basePath}${link}`;
       }
     }
-    
+    return link;
+  };
+
+  const seen = new Set<string>();
+
+  const pushItem = (titleRaw: string, rawLink: string) => {
+    const title = decodeHtml(titleRaw);
+    if (!isLikelyBGTitle(title)) return;
+
+    const isAdit = /ADIT\.?\s*BG\b/i.test(title);
+
+    // Extrai número do BG
+    const numberMatch = title.match(/BG\s*N\.?\s*º?\s*(\d+)/i);
+    const number = numberMatch ? numberMatch[1] : null;
+
+    // Extrai data (primeiro pelo título, depois tenta pelo slug do link)
+    let dateStr: string | null = null;
+    const dateMatch = title.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/i);
+    if (dateMatch) {
+      dateStr = `${dateMatch[1].padStart(2, '0')} ${dateMatch[2].toUpperCase()} ${dateMatch[3]}`;
+    } else {
+      const slugMatch = rawLink.match(/-de-(\d{1,2})-([a-z]{3})-(\d{4})/i);
+      if (slugMatch) {
+        const m = MONTHS_SLUG[slugMatch[2].toLowerCase()];
+        if (m) dateStr = `${slugMatch[1].padStart(2, '0')} ${m} ${slugMatch[3]}`;
+      }
+    }
+
+    const link = normalizeLink(rawLink);
+    if (seen.has(link)) return;
+    seen.add(link);
+
     items.push({
       title,
       link,
       date: dateStr,
       isAdit,
-      number
+      number,
     });
+  };
+
+  // 1) Prioriza links de arquivo (onde realmente ficam os BGs)
+  const fileLinkRegex = /<a[^>]+href=["']([^"']*\/bg-e-adit\/file\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = fileLinkRegex.exec(html)) !== null) {
+    pushItem(match[2], match[1]);
   }
-  
+
+  // 2) Fallback: alguns templates podem listar BGs sem cair no padrão acima
+  const anyLinkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  while ((match = anyLinkRegex.exec(html)) !== null) {
+    const href = match[1];
+    // evita capturar navegação de categorias/âncoras quando não há BG real
+    if (!/\/bg-e-adit\//i.test(href)) continue;
+    pushItem(match[2], href);
+  }
+
   return items;
 }
 
@@ -242,7 +295,8 @@ Deno.serve(async (req) => {
 
     // If credentials provided, attempt Joomla login first.
     if (credentials?.username && credentials?.password) {
-      const loginUrl = `${origin}/component/users/?view=login`;
+      // O site usa Itemid específico para a tela de login; isso ajuda a manter o fluxo/return corretos.
+      const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
       const loginPageRes = await fetchWithCookies(loginUrl, {
         method: 'GET',
         redirect: 'manual',
