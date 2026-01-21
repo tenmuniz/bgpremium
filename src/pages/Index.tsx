@@ -8,14 +8,16 @@ const Index = () => {
       <header className="pt-8 pb-4 px-4">
         <div className="max-w-md mx-auto text-center space-y-3">
           <div className="flex items-center justify-center gap-3">
-            <img
-              src={bgBadge}
-              alt="Boletim Geral"
-              className="h-24 w-24 object-contain drop-shadow-lg"
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-            />
+            <div className="h-24 w-24 rounded-2xl bg-background/60 backdrop-blur-sm ring-1 ring-border shadow-lg flex items-center justify-center">
+              <img
+                src={bgBadge}
+                alt="Boletim Geral"
+                className="h-20 w-20 object-contain"
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+              />
+            </div>
           </div>
           <div>
             <h1 className="text-2xl font-bold text-foreground">
