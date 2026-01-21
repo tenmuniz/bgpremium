@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, ExternalLink, Settings, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
+import { Search, Settings, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -67,10 +67,6 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleOpenBG = (item: BGItem) => {
-    window.open(item.link, '_blank', 'noopener,noreferrer');
   };
 
   const extractFilenameFromDisposition = (contentDisposition: string | null): string | null => {
@@ -221,39 +217,46 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
                       {matchedItems.map((item) => (
                         <div
                           key={item.link}
-                          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2"
+                          className="rounded-xl border border-border bg-card px-4 py-3"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {item.isAdit ? 'ADIT / Anexo' : 'BG'}
-                              {item.number ? ` • Nº ${item.number}` : ''}
-                            </p>
-                          </div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={
+                                    item.isAdit
+                                      ? 'inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
+                                      : 'inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary'
+                                  }
+                                >
+                                  {item.isAdit ? 'ADIT / Anexo' : 'BG principal'}
+                                </span>
+                                {item.number && (
+                                  <span className="text-[11px] text-muted-foreground">Nº {item.number}</span>
+                                )}
+                              </div>
 
-                          <div className="flex shrink-0 items-center gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleOpenBG(item)}
-                            >
-                              <ExternalLink className="w-4 h-4 mr-2" />
-                              Abrir
-                            </Button>
+                              <p className="mt-2 whitespace-normal break-words text-sm font-medium leading-snug text-foreground">
+                                {item.title}
+                              </p>
+                            </div>
 
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleDirectDownload(item)}
-                              disabled={downloadingLink === item.link}
-                            >
-                              {downloadingLink === item.link ? (
-                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                              ) : (
-                                <Download className="w-4 h-4 mr-2" />
-                              )}
-                              Download direto
-                            </Button>
+                            <div className="shrink-0">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleDirectDownload(item)}
+                                disabled={downloadingLink === item.link}
+                                className="h-9"
+                              >
+                                {downloadingLink === item.link ? (
+                                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                  <Download className="w-4 h-4 mr-2" />
+                                )}
+                                Baixar PDF
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -280,11 +283,16 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
                 <div className="pt-4 border-t border-border">
                   <Button
                     variant="outline"
-                    onClick={() => handleOpenBG(result.lastBG!)}
+                      onClick={() => handleDirectDownload(result.lastBG!)}
                     className="w-full h-11"
+                      disabled={downloadingLink === result.lastBG.link}
                   >
-                    <FileText className="w-4 h-4 mr-2" />
-                    Abrir Último BG ({result.lastBG.date})
+                      {downloadingLink === result.lastBG.link ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <FileText className="w-4 h-4 mr-2" />
+                      )}
+                      Baixar Último BG ({result.lastBG.date})
                   </Button>
                 </div>
               )}
