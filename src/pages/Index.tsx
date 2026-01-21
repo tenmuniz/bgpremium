@@ -1,33 +1,7 @@
-import { useState } from 'react';
 import { Shield } from 'lucide-react';
 import { BGChecker } from '@/components/BGChecker';
-import type { BGCredentials } from '@/lib/bg-api';
-
-const DEFAULT_URL = 'https://www.pm.pa.gov.br/bg-e-adit/category/2154-janeiro.html';
-const CREDENTIALS_KEY = 'pmpa-bg-credentials';
 
 const Index = () => {
-  const [credentials, setCredentials] = useState<BGCredentials | undefined>(() => {
-    try {
-      const raw = localStorage.getItem(CREDENTIALS_KEY);
-      if (!raw) return undefined;
-      const parsed = JSON.parse(raw) as BGCredentials;
-      if (!parsed?.username || !parsed?.password) return undefined;
-      return parsed;
-    } catch {
-      return undefined;
-    }
-  });
-
-  const handleCredentialsChange = (next?: BGCredentials) => {
-    setCredentials(next);
-    if (!next) {
-      localStorage.removeItem(CREDENTIALS_KEY);
-      return;
-    }
-    localStorage.setItem(CREDENTIALS_KEY, JSON.stringify(next));
-  };
-
   return (
     <div className="min-h-screen flex flex-col">
       {/* Header */}
@@ -51,10 +25,7 @@ const Index = () => {
 
       {/* Main content */}
       <main className="flex-1 flex items-start justify-center px-4 pt-8 pb-12">
-        <BGChecker
-          credentials={credentials}
-          onCredentialsChange={handleCredentialsChange}
-        />
+        <BGChecker />
       </main>
 
       {/* Footer */}

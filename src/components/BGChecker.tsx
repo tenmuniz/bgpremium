@@ -1,24 +1,17 @@
 import { useState } from 'react';
-import { Search, Settings, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { fetchBGStatus, formatDate, BGItem, BGResponse, BGCredentials, getCategoryUrlForDate } from '@/lib/bg-api';
-import { SettingsDialog } from './SettingsDialog';
+import { fetchBGStatus, formatDate, BGItem, BGResponse, getCategoryUrlForDate } from '@/lib/bg-api';
 import { toast } from 'sonner';
 import { BGDatePicker } from '@/components/BGDatePicker';
 import { supabase } from '@/integrations/supabase/client';
 
-interface BGCheckerProps {
-  credentials?: BGCredentials;
-  onCredentialsChange: (credentials?: BGCredentials) => void;
-}
-
-export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) {
+export function BGChecker() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
   const [includeAdit, setIncludeAdit] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
 
@@ -46,7 +39,7 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
 
     try {
       const monthUrl = getCategoryUrlForDate(selectedDate);
-      const response = await fetchBGStatus(monthUrl, includeAdit, credentials, selectedDateStr);
+      const response = await fetchBGStatus(monthUrl, includeAdit, undefined, selectedDateStr);
       setResult(response);
 
       if (response.success && response.auth?.attempted && response.auth.success) {
@@ -87,7 +80,7 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
     setDownloadingLink(item.link);
     try {
       const { data, error, response } = await supabase.functions.invoke('download-bg', {
-        body: { url: item.link, credentials }
+        body: { url: item.link }
       });
 
       if (error) {
@@ -126,11 +119,6 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
     } finally {
       setDownloadingLink(null);
     }
-  };
-
-  const handleCredentialsSave = (next?: BGCredentials) => {
-    onCredentialsChange(next);
-    setResult(null);
   };
 
   return (
@@ -304,25 +292,6 @@ export function BGChecker({ credentials, onCredentialsChange }: BGCheckerProps) 
         </div>
       )}
 
-      {/* Botão de configurações */}
-      <div className="flex justify-center pt-4">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setShowSettings(true)}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Settings className="w-4 h-4 mr-2" />
-          Configurações
-        </Button>
-      </div>
-
-      <SettingsDialog
-        open={showSettings}
-        onOpenChange={setShowSettings}
-        credentials={credentials}
-        onSaveCredentials={handleCredentialsSave}
-      />
     </div>
   );
 }
