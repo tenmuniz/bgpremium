@@ -61,9 +61,16 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
       .replace(/\s+/g, ' ')
       .trim();
 
-  const isLikelyBGTitle = (t: string) =>
+  const hasBGWord = (t: string) =>
     // Evita falsos positivos como "GABGOV" (contém "BG" no meio)
-    /(?:^|\b)(?:ADIT\.?\s*)?BG\b/i.test(t) && /\bN\.?\s*º?\s*\d+/i.test(t);
+    /(?:^|\b)(?:ADIT\.?\s*)?BG\b/i.test(t);
+
+  const hasBGNumber = (t: string) =>
+    // Aceita variações comuns: "N.º", "Nº", "N°", "N 2", "BG N 2", etc.
+    /\b(?:BG\s*)?(?:N\s*\.?\s*(?:º|°)?|Nº|N°)\s*(\d+)\b/i.test(t) ||
+    /\bbg\s*[-_]?\s*n\s*[-_]?\s*(\d+)\b/i.test(t);
+
+  const isLikelyBGTitle = (t: string) => hasBGWord(t) && hasBGNumber(t);
 
   const deriveTitleFromLink = (rawLink: string) => {
     try {
@@ -137,7 +144,10 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
     const isAdit = /ADIT\.?\s*BG\b/i.test(title) || /(?:^|[\/-])adit[-_]/i.test(rawLink);
 
     // Extrai número do BG
-    const numberMatch = title.match(/BG\s*N\.?\s*º?\s*(\d+)/i) || rawLink.match(/\bbg-n-?(\d+)\b/i);
+    const numberMatch =
+      title.match(/\b(?:BG\s*)?(?:N\s*\.?\s*(?:º|°)?|Nº|N°)\s*(\d+)\b/i) ||
+      title.match(/\bbg\s*[-_]?\s*n\s*[-_]?\s*(\d+)\b/i) ||
+      rawLink.match(/\bbg-n-?(\d+)\b/i);
     const number = numberMatch ? numberMatch[1] : null;
 
     // Extrai data (primeiro pelo título, depois tenta pelo slug do link)
