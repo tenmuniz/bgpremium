@@ -23,6 +23,15 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
   const [url, setUrl] = useState(defaultUrl);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
 
+  const isSelectedDateToday = (() => {
+    const now = new Date();
+    return (
+      selectedDate.getFullYear() === now.getFullYear() &&
+      selectedDate.getMonth() === now.getMonth() &&
+      selectedDate.getDate() === now.getDate()
+    );
+  })();
+
   const handleCheck = async () => {
     setIsLoading(true);
     setResult(null);
@@ -89,7 +98,7 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
         ) : (
           <>
             <Search className="w-5 h-5 mr-2" />
-            Verificar BG de Hoje
+            {isSelectedDateToday ? 'Verificar BG de Hoje' : `Verificar BG (${formatDate(selectedDate)})`}
           </>
         )}
       </Button>
@@ -140,7 +149,9 @@ export function BGChecker({ defaultUrl, onUrlChange, credentials, onCredentialsC
                     className="w-full h-12 bg-success hover:bg-success/90 text-success-foreground"
                   >
                     <ExternalLink className="w-4 h-4 mr-2" />
-                    Abrir BG de Hoje
+                    {isSelectedDateToday
+                      ? 'Abrir BG de Hoje'
+                      : `Abrir BG (${result.todayBG?.date ?? formatDate(selectedDate)})`}
                   </Button>
                 </div>
               ) : (
