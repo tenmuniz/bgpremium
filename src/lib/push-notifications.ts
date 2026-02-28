@@ -124,3 +124,20 @@ async function sendSubscriptionToServer(
     },
   });
 }
+
+/**
+ * Sends a test push notification to this device.
+ */
+export async function sendTestPushNotification(): Promise<boolean> {
+  if (!isPushSupported()) return false;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return false;
+
+  const { data, error } = await supabase.functions.invoke("push-subscribe", {
+    body: { action: "send-test", endpoint: subscription.endpoint },
+  });
+
+  if (error) throw new Error(error.message ?? "Falha ao enviar teste");
+  return data?.ok ?? false;
+}
