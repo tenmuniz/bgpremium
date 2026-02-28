@@ -13,6 +13,14 @@ const AUTO_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutos
 const formatTime = (date: Date) =>
   date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+/** Retorna true se agora é dia útil (seg-sex) e >= 20h */
+const isAutoCheckWindow = () => {
+  const now = new Date();
+  const day = now.getDay(); // 0=dom, 6=sab
+  const hour = now.getHours();
+  return day >= 1 && day <= 5 && hour >= 20;
+};
+
 export function BGChecker() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
@@ -98,18 +106,19 @@ export function BGChecker() {
       return;
     }
 
-    // Primeira verificação automática imediata
-    performCheck(true);
-
-    const scheduleNext = () => {
-      setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
+    const tryCheck = (immediate = false) => {
+      if (isAutoCheckWindow()) {
+        performCheck(true);
+        setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
+      } else if (immediate) {
+        // Fora da janela – não verifica, mas agenda próxima tentativa
+        setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
+      }
     };
-    scheduleNext();
 
-    intervalRef.current = setInterval(() => {
-      performCheck(true);
-      scheduleNext();
-    }, AUTO_CHECK_INTERVAL);
+    tryCheck(true);
+
+    intervalRef.current = setInterval(() => tryCheck(false), AUTO_CHECK_INTERVAL);
 
     return () => {
       if (intervalRef.current) {
@@ -251,6 +260,12 @@ export function BGChecker() {
         {autoCheck && !isSelectedDateToday && (
           <p className="text-xs text-muted-foreground text-center italic">
             Automática apenas para a data de hoje.
+          </p>
+        )}
+
+        {autoCheck && isSelectedDateToday && !isAutoCheckWindow() && (
+          <p className="text-xs text-muted-foreground text-center italic">
+            Ativa somente em dias úteis a partir das 20h.
           </p>
         )}
       </div>
