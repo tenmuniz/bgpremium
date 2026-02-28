@@ -248,20 +248,52 @@ export function BGChecker() {
       <div className="text-center space-y-1 relative">
         {/* Sino de push no canto superior direito */}
         {pushSupported && (
-          <button
-            onClick={handleTogglePush}
-            disabled={pushLoading || getPermissionState() === 'denied'}
-            className="absolute right-0 top-0 p-2 rounded-full transition-colors hover:bg-muted/50 disabled:opacity-40"
-            title={pushSubscribed ? 'Desativar notificações' : 'Ativar notificações push'}
-          >
-            {pushLoading ? (
-              <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-            ) : pushSubscribed ? (
-              <Bell className="w-5 h-5 text-primary" />
-            ) : (
-              <BellOff className="w-5 h-5 text-muted-foreground" />
-            )}
-          </button>
+          <div className="absolute right-0 top-0 flex items-center gap-1">
+            <button
+              onClick={handleTogglePush}
+              disabled={pushLoading || getPermissionState() === 'denied'}
+              className="p-2 rounded-full transition-colors hover:bg-muted/50 disabled:opacity-40"
+              title={pushSubscribed ? 'Desativar notificações' : 'Ativar notificações push'}
+            >
+              {pushLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+              ) : pushSubscribed ? (
+                <Bell className="w-5 h-5 text-primary" />
+              ) : (
+                <BellOff className="w-5 h-5 text-muted-foreground" />
+              )}
+            </button>
+            <button
+              onClick={async () => {
+                setTestLoading(true);
+                try {
+                  const ok = await sendTestPushNotification();
+                  if (ok) {
+                    toast.success('Notificação de teste enviada!', {
+                      description: 'Verifique a barra de notificações do seu dispositivo.',
+                    });
+                  } else {
+                    toast.error('Falha ao enviar notificação de teste', {
+                      description: 'Verifique se as notificações push estão ativadas.',
+                    });
+                  }
+                } catch (e) {
+                  toast.error('Erro ao enviar teste');
+                  console.error(e);
+                }
+                setTestLoading(false);
+              }}
+              disabled={testLoading || !pushSubscribed}
+              className="p-2 rounded-full transition-colors hover:bg-muted/50 disabled:opacity-40"
+              title="Enviar notificação de teste"
+            >
+              {testLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+              ) : (
+                <Send className="w-5 h-5 text-muted-foreground" />
+              )}
+            </button>
+          </div>
         )}
         <p className="text-sm text-muted-foreground">Verificando para</p>
         <div className="pt-2">
@@ -340,48 +372,6 @@ export function BGChecker() {
         )}
       </div>
 
-
-      {/* Botão de teste de push (sempre visível para debug) */}
-      <div className="rounded-lg border border-border/60 bg-card/50 px-4 py-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={async () => {
-            setTestLoading(true);
-            try {
-              const ok = await sendTestPushNotification();
-              if (ok) {
-                toast.success('Notificação de teste enviada!', {
-                  description: 'Verifique a barra de notificações do seu dispositivo.',
-                });
-              } else {
-                toast.error('Falha ao enviar notificação de teste', {
-                  description: 'Verifique se as notificações push estão ativadas.',
-                });
-              }
-            } catch (e) {
-              toast.error('Erro ao enviar teste');
-              console.error(e);
-            } finally {
-              setTestLoading(false);
-            }
-          }}
-          disabled={testLoading || !pushSubscribed}
-          className="w-full h-8 text-xs text-muted-foreground"
-        >
-          {testLoading ? (
-            <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-          ) : (
-            <Send className="w-3 h-3 mr-1" />
-          )}
-          Enviar notificação de teste
-        </Button>
-        {!pushSubscribed && (
-          <p className="text-[11px] text-muted-foreground text-center mt-1 italic">
-            Ative as notificações push primeiro.
-          </p>
-        )}
-      </div>
 
       {result && (
         <div className="card-elevated p-6 space-y-4 animate-in fade-in-50 slide-in-from-bottom-4 duration-300">
