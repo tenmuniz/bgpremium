@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -7,6 +7,13 @@ import { fetchBGStatus, formatDate, BGItem, BGResponse, getCategoryUrlForDate } 
 import { toast } from 'sonner';
 import { BGDatePicker } from '@/components/BGDatePicker';
 import { supabase } from '@/integrations/supabase/client';
+import {
+  isPushSupported,
+  getPermissionState,
+  subscribeToPush,
+  unsubscribeFromPush,
+  isSubscribedToPush,
+} from '@/lib/push-notifications';
 
 const AUTO_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutos
 
@@ -32,6 +39,44 @@ export function BGChecker() {
   const [autoCheck, setAutoCheck] = useState(true);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isLoadingRef = useRef(false);
+  const [pushSupported] = useState(() => isPushSupported());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+
+  // Check push subscription status on mount
+  useEffect(() => {
+    if (pushSupported) {
+      isSubscribedToPush().then(setPushSubscribed);
+    }
+  }, [pushSupported]);
+
+  const handleTogglePush = async () => {
+    setPushLoading(true);
+    try {
+      if (pushSubscribed) {
+        await unsubscribeFromPush();
+        setPushSubscribed(false);
+        toast.success('Notificações desativadas');
+      } else {
+        const ok = await subscribeToPush();
+        if (ok) {
+          setPushSubscribed(true);
+          toast.success('Notificações ativadas!', {
+            description: 'Você será notificado quando um novo BG for publicado.',
+          });
+        } else {
+          toast.error('Permissão negada', {
+            description: 'Permita notificações nas configurações do navegador.',
+          });
+        }
+      }
+    } catch (e) {
+      toast.error('Erro ao configurar notificações');
+      console.error(e);
+    } finally {
+      setPushLoading(false);
+    }
+  };
 
   const selectedDateStr = formatDate(selectedDate);
 
@@ -270,7 +315,51 @@ export function BGChecker() {
         )}
       </div>
 
-      {/* Resultado */}
+      {/* Push Notifications */}
+      {pushSupported && (
+        <div className="rounded-lg border border-border/60 bg-card/50 px-4 py-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              {pushSubscribed ? (
+                <Bell className="w-4 h-4 text-primary" />
+              ) : (
+                <BellOff className="w-4 h-4 text-muted-foreground" />
+              )}
+              <div>
+                <Label htmlFor="push-toggle" className="text-sm text-muted-foreground cursor-pointer">
+                  Notificação push
+                </Label>
+                <p className="text-[11px] text-muted-foreground">
+                  {pushSubscribed
+                    ? 'Você será avisado mesmo com a tela bloqueada.'
+                    : 'Receba alertas mesmo com o app fechado.'}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant={pushSubscribed ? "outline" : "default"}
+              size="sm"
+              onClick={handleTogglePush}
+              disabled={pushLoading || getPermissionState() === 'denied'}
+              className="h-8 text-xs"
+            >
+              {pushLoading ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : pushSubscribed ? (
+                'Desativar'
+              ) : (
+                'Ativar'
+              )}
+            </Button>
+          </div>
+          {getPermissionState() === 'denied' && (
+            <p className="text-[11px] text-destructive mt-1">
+              Permissão bloqueada. Altere nas configurações do navegador.
+            </p>
+          )}
+        </div>
+      )}
+
       {result && (
         <div className="card-elevated p-6 space-y-4 animate-in fade-in-50 slide-in-from-bottom-4 duration-300">
           {result.auth?.attempted && (
