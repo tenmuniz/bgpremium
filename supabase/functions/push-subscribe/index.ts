@@ -182,23 +182,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === "send-test") {
-      const { endpoint } = body as { endpoint: string };
-      if (!endpoint) {
-        return new Response(
-          JSON.stringify({ error: "Endpoint não informado" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const { data: sub } = await supabase
+      // Send test to ALL subscribed devices
+      const { data: subscriptions } = await supabase
         .from("push_subscriptions")
-        .select("endpoint, p256dh, auth")
-        .eq("endpoint", endpoint)
-        .maybeSingle();
+        .select("endpoint, p256dh, auth");
 
-      if (!sub) {
+      if (!subscriptions?.length) {
         return new Response(
-          JSON.stringify({ error: "Assinatura não encontrada" }),
+          JSON.stringify({ error: "Nenhum dispositivo cadastrado" }),
           { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
@@ -212,9 +203,13 @@ Deno.serve(async (req) => {
         url: "/",
       });
 
-      const ok = await sendTestPush(sub, payload, publicKey, vapidPrivateKey);
+      let sent = 0;
+      for (const sub of subscriptions) {
+        const ok = await sendTestPush(sub, payload, publicKey, vapidPrivateKey);
+        if (ok) sent++;
+      }
 
-      return new Response(JSON.stringify({ ok }), {
+      return new Response(JSON.stringify({ ok: sent > 0, sent, total: subscriptions.length }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
