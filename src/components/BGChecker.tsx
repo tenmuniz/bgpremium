@@ -217,16 +217,22 @@ export function BGChecker() {
         extractFilenameFromDisposition(response?.headers.get('content-disposition') ?? null) ??
         `${item.title.replace(/\s+/g, ' ').trim()}.pdf`;
 
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(blobUrl);
+      const file = new File([blob], filename, { type: 'application/pdf' });
 
-      toast.success('Download iniciado');
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        toast.success('PDF compartilhado!');
+      } else {
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+        toast.success('Download iniciado');
+      }
     } catch (e) {
       toast.error('Falha no download direto', {
         description: e instanceof Error ? e.message : 'Erro desconhecido.'
