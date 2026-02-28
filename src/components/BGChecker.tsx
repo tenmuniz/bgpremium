@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -13,6 +13,7 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
   isSubscribedToPush,
+  sendTestPushNotification,
 } from '@/lib/push-notifications';
 
 const AUTO_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutos
@@ -42,6 +43,7 @@ export function BGChecker() {
   const [pushSupported] = useState(() => isPushSupported());
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
+  const [testLoading, setTestLoading] = useState(false);
 
   // Check push subscription status on mount
   useEffect(() => {
@@ -356,6 +358,41 @@ export function BGChecker() {
             <p className="text-[11px] text-destructive mt-1">
               Permissão bloqueada. Altere nas configurações do navegador.
             </p>
+          )}
+          {pushSubscribed && (
+            <div className="mt-2 pt-2 border-t border-border/40">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  setTestLoading(true);
+                  try {
+                    const ok = await sendTestPushNotification();
+                    if (ok) {
+                      toast.success('Notificação de teste enviada!', {
+                        description: 'Verifique a barra de notificações do seu dispositivo.',
+                      });
+                    } else {
+                      toast.error('Falha ao enviar notificação de teste');
+                    }
+                  } catch (e) {
+                    toast.error('Erro ao enviar teste');
+                    console.error(e);
+                  } finally {
+                    setTestLoading(false);
+                  }
+                }}
+                disabled={testLoading}
+                className="w-full h-8 text-xs text-muted-foreground"
+              >
+                {testLoading ? (
+                  <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                ) : (
+                  <Send className="w-3 h-3 mr-1" />
+                )}
+                Enviar notificação de teste
+              </Button>
+            </div>
           )}
         </div>
       )}
