@@ -238,8 +238,25 @@ export function BGChecker() {
 
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
-      {/* Header com data */}
-      <div className="text-center space-y-1">
+      {/* Header com data + sino de notificação */}
+      <div className="text-center space-y-1 relative">
+        {/* Sino de push no canto superior direito */}
+        {pushSupported && (
+          <button
+            onClick={handleTogglePush}
+            disabled={pushLoading || getPermissionState() === 'denied'}
+            className="absolute right-0 top-0 p-2 rounded-full transition-colors hover:bg-muted/50 disabled:opacity-40"
+            title={pushSubscribed ? 'Desativar notificações' : 'Ativar notificações push'}
+          >
+            {pushLoading ? (
+              <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+            ) : pushSubscribed ? (
+              <Bell className="w-5 h-5 text-primary" />
+            ) : (
+              <BellOff className="w-5 h-5 text-muted-foreground" />
+            )}
+          </button>
+        )}
         <p className="text-sm text-muted-foreground">Verificando para</p>
         <div className="pt-2">
           <BGDatePicker value={selectedDate} onChange={setSelectedDate} />
@@ -317,50 +334,6 @@ export function BGChecker() {
         )}
       </div>
 
-      {/* Push Notifications */}
-      {pushSupported && (
-        <div className="rounded-lg border border-border/60 bg-card/50 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              {pushSubscribed ? (
-                <Bell className="w-4 h-4 text-primary" />
-              ) : (
-                <BellOff className="w-4 h-4 text-muted-foreground" />
-              )}
-              <div>
-                <Label htmlFor="push-toggle" className="text-sm text-muted-foreground cursor-pointer">
-                  Notificação push
-                </Label>
-                <p className="text-[11px] text-muted-foreground">
-                  {pushSubscribed
-                    ? 'Você será avisado mesmo com a tela bloqueada.'
-                    : 'Receba alertas mesmo com o app fechado.'}
-                </p>
-              </div>
-            </div>
-            <Button
-              variant={pushSubscribed ? "outline" : "default"}
-              size="sm"
-              onClick={handleTogglePush}
-              disabled={pushLoading || getPermissionState() === 'denied'}
-              className="h-8 text-xs"
-            >
-              {pushLoading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : pushSubscribed ? (
-                'Desativar'
-              ) : (
-                'Ativar'
-              )}
-            </Button>
-          </div>
-          {getPermissionState() === 'denied' && (
-            <p className="text-[11px] text-destructive mt-1">
-              Permissão bloqueada. Altere nas configurações do navegador.
-            </p>
-          )}
-        </div>
-      )}
 
       {/* Botão de teste de push (sempre visível para debug) */}
       <div className="rounded-lg border border-border/60 bg-card/50 px-4 py-3">
