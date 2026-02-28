@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -8,12 +8,22 @@ import { toast } from 'sonner';
 import { BGDatePicker } from '@/components/BGDatePicker';
 import { supabase } from '@/integrations/supabase/client';
 
+const AUTO_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutos
+
+const formatTime = (date: Date) =>
+  date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
 export function BGChecker() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
   const [includeAdit, setIncludeAdit] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
+  const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
+  const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
+  const [autoCheck, setAutoCheck] = useState(true);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isLoadingRef = useRef(false);
 
   const selectedDateStr = formatDate(selectedDate);
 
@@ -33,32 +43,81 @@ export function BGChecker() {
       .filter((i) => (includeAdit ? true : !i.isAdit));
   })();
 
-  const handleCheck = async () => {
+  const performCheck = useCallback(async (silent = false) => {
+    if (isLoadingRef.current) return;
+    isLoadingRef.current = true;
     setIsLoading(true);
-    setResult(null);
+    if (!silent) setResult(null);
 
     try {
       const monthUrl = getCategoryUrlForDate(selectedDate);
       const response = await fetchBGStatus(monthUrl, includeAdit, undefined, selectedDateStr);
       setResult(response);
+      setLastCheckTime(new Date());
 
-      if (response.success && response.auth?.attempted && response.auth.success) {
+      if (response.success && response.auth?.attempted && response.auth.success && !silent) {
         toast.success('Login realizado com sucesso');
       }
 
-      if (!response.success) {
-        toast.error('Erro ao verificar', {
-          description: response.error
-        });
+      if (!response.success && !silent) {
+        toast.error('Erro ao verificar', { description: response.error });
+      }
+
+      // Notificar se encontrou BG novo em verificação automática
+      if (silent && response.success) {
+        const matched = response.items
+          .filter((i) => i.date === selectedDateStr)
+          .filter((i) => (includeAdit ? true : !i.isAdit));
+        if (matched.length > 0) {
+          toast.success('Novo BG detectado!', {
+            description: `BG de ${selectedDateStr} está disponível.`,
+          });
+        }
       }
     } catch (error) {
-      toast.error('Erro de conexão', {
-        description: 'Não foi possível conectar ao servidor'
-      });
+      if (!silent) {
+        toast.error('Erro de conexão', { description: 'Não foi possível conectar ao servidor' });
+      }
     } finally {
       setIsLoading(false);
+      isLoadingRef.current = false;
     }
-  };
+  }, [selectedDate, includeAdit, selectedDateStr]);
+
+  const handleCheck = () => performCheck(false);
+
+  // Auto-check a cada 5 minutos (apenas quando a data selecionada é hoje)
+  useEffect(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+
+    if (!autoCheck || !isSelectedDateToday) {
+      setNextCheckTime(null);
+      return;
+    }
+
+    // Primeira verificação automática imediata
+    performCheck(true);
+
+    const scheduleNext = () => {
+      setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
+    };
+    scheduleNext();
+
+    intervalRef.current = setInterval(() => {
+      performCheck(true);
+      scheduleNext();
+    }, AUTO_CHECK_INTERVAL);
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+  }, [autoCheck, isSelectedDateToday, performCheck]);
 
   const extractFilenameFromDisposition = (contentDisposition: string | null): string | null => {
     if (!contentDisposition) return null;
@@ -161,6 +220,39 @@ export function BGChecker() {
         <Label htmlFor="include-adit" className="text-sm text-muted-foreground cursor-pointer">
           Incluir ADIT. BG
         </Label>
+      </div>
+
+      {/* Auto-check toggle + info de última verificação */}
+      <div className="rounded-lg border border-border/60 bg-card/50 px-4 py-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <RefreshCw className={`w-4 h-4 text-muted-foreground ${autoCheck && isSelectedDateToday ? 'animate-spin-slow' : ''}`} />
+            <Label htmlFor="auto-check" className="text-sm text-muted-foreground cursor-pointer">
+              Verificação automática
+            </Label>
+          </div>
+          <Switch
+            id="auto-check"
+            checked={autoCheck}
+            onCheckedChange={setAutoCheck}
+          />
+        </div>
+
+        {lastCheckTime && (
+          <p className="text-xs text-muted-foreground text-center">
+            <Clock className="w-3 h-3 inline mr-1" />
+            Última verificação: <span className="font-medium text-foreground">{formatTime(lastCheckTime)}</span>
+            {autoCheck && isSelectedDateToday && nextCheckTime && (
+              <> · Próxima: <span className="font-medium text-foreground">{formatTime(nextCheckTime)}</span></>
+            )}
+          </p>
+        )}
+
+        {autoCheck && !isSelectedDateToday && (
+          <p className="text-xs text-muted-foreground text-center italic">
+            Automática apenas para a data de hoje.
+          </p>
+        )}
       </div>
 
       {/* Resultado */}
