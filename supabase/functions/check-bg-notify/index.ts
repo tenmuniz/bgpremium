@@ -1,0 +1,423 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+};
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+function base64urlEncode(buf: Uint8Array): string {
+  let b = "";
+  for (const byte of buf) b += String.fromCharCode(byte);
+  return btoa(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64urlDecode(str: string): Uint8Array {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function concatBuffers(...bufs: Uint8Array[]): Uint8Array {
+  const len = bufs.reduce((s, b) => s + b.length, 0);
+  const out = new Uint8Array(len);
+  let offset = 0;
+  for (const b of bufs) {
+    out.set(b, offset);
+    offset += b.length;
+  }
+  return out;
+}
+
+// ── VAPID JWT (ES256) ────────────────────────────────────────────────
+
+async function createVapidJwt(
+  endpoint: string,
+  privateKeyJwk: JsonWebKey,
+  subject: string
+): Promise<string> {
+  const audience = new URL(endpoint).origin;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 60 * 60;
+
+  const header = base64urlEncode(
+    new TextEncoder().encode(JSON.stringify({ typ: "JWT", alg: "ES256" }))
+  );
+  const payload = base64urlEncode(
+    new TextEncoder().encode(JSON.stringify({ aud: audience, exp, sub: subject }))
+  );
+
+  const privateKey = await crypto.subtle.importKey(
+    "jwk",
+    privateKeyJwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+
+  const sigBuf = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    new TextEncoder().encode(`${header}.${payload}`)
+  );
+
+  const sig = base64urlEncode(new Uint8Array(sigBuf));
+  return `${header}.${payload}.${sig}`;
+}
+
+// ── Web Push Encryption (RFC 8291 / aes128gcm) ──────────────────────
+
+async function encryptPayload(
+  plaintext: string,
+  subscriberP256dh: string,
+  subscriberAuth: string
+): Promise<Uint8Array> {
+  const subscriberPubRaw = base64urlDecode(subscriberP256dh);
+  const authSecret = base64urlDecode(subscriberAuth);
+
+  // Ephemeral ECDH key pair
+  const localKeyPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"]
+  );
+
+  const localPubRaw = new Uint8Array(
+    await crypto.subtle.exportKey("raw", localKeyPair.publicKey)
+  );
+
+  // Import subscriber public key
+  const subscriberPubKey = await crypto.subtle.importKey(
+    "raw",
+    subscriberPubRaw,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    []
+  );
+
+  // ECDH shared secret
+  const sharedSecretBits = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: subscriberPubKey },
+    localKeyPair.privateKey,
+    256
+  );
+
+  // IKM = HKDF(salt=auth, ikm=ecdh_secret, info="WebPush: info\0" || ua_pub || local_pub, L=32)
+  const sharedSecretKey = await crypto.subtle.importKey(
+    "raw",
+    sharedSecretBits,
+    { name: "HKDF" },
+    false,
+    ["deriveBits"]
+  );
+
+  const ikmInfo = concatBuffers(
+    new TextEncoder().encode("WebPush: info\0"),
+    subscriberPubRaw,
+    localPubRaw
+  );
+
+  const ikm = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "HKDF", salt: authSecret, info: ikmInfo, hash: "SHA-256" },
+      sharedSecretKey,
+      256
+    )
+  );
+
+  // salt (random 16 bytes)
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+
+  // PRK key
+  const prkKey = await crypto.subtle.importKey(
+    "raw",
+    ikm,
+    { name: "HKDF" },
+    false,
+    ["deriveBits"]
+  );
+
+  // CEK = HKDF(salt, ikm, "Content-Encoding: aes128gcm\0", 16)
+  const cek = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        salt,
+        info: new TextEncoder().encode("Content-Encoding: aes128gcm\0"),
+        hash: "SHA-256",
+      },
+      prkKey,
+      128
+    )
+  );
+
+  // nonce = HKDF(salt, ikm, "Content-Encoding: nonce\0", 12)
+  const nonce = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        salt,
+        info: new TextEncoder().encode("Content-Encoding: nonce\0"),
+        hash: "SHA-256",
+      },
+      prkKey,
+      96
+    )
+  );
+
+  // Encrypt with AES-128-GCM
+  const aesKey = await crypto.subtle.importKey(
+    "raw",
+    cek,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt"]
+  );
+
+  const paddedPayload = concatBuffers(
+    new TextEncoder().encode(plaintext),
+    new Uint8Array([2]) // delimiter
+  );
+
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, paddedPayload)
+  );
+
+  // aes128gcm header: salt(16) || rs(4) || idlen(1) || keyid(65) || ciphertext
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096);
+
+  return concatBuffers(
+    salt,
+    rs,
+    new Uint8Array([localPubRaw.length]),
+    localPubRaw,
+    ciphertext
+  );
+}
+
+// ── Send Push ────────────────────────────────────────────────────────
+
+async function sendPush(
+  subscription: { endpoint: string; p256dh: string; auth: string },
+  payload: string,
+  vapidPublicKey: string,
+  vapidPrivateKeyJwk: JsonWebKey
+): Promise<boolean> {
+  try {
+    const jwt = await createVapidJwt(
+      subscription.endpoint,
+      vapidPrivateKeyJwk,
+      "mailto:bg-notify@consulta-bg.app"
+    );
+
+    const body = await encryptPayload(payload, subscription.p256dh, subscription.auth);
+
+    const res = await fetch(subscription.endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `vapid t=${jwt}, k=${vapidPublicKey}`,
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": "aes128gcm",
+        TTL: "86400",
+      },
+      body,
+    });
+
+    if (res.status === 410 || res.status === 404) {
+      // Subscription expired / invalid – should be removed
+      return false;
+    }
+
+    return res.ok;
+  } catch (e) {
+    console.error("Erro ao enviar push:", e);
+    return false;
+  }
+}
+
+// ── BG URL builder ──────────────────────────────────────────────────
+
+const MONTH_SLUGS = [
+  "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+];
+
+const MONTHS_FMT = [
+  "JAN", "FEV", "MAR", "ABR", "MAI", "JUN",
+  "JUL", "AGO", "SET", "OUT", "NOV", "DEZ",
+];
+
+function getCategoryUrl(year: number, month0: number): string {
+  const baseIdByYear: Record<number, number> = { 2026: 2154 };
+  const baseId = baseIdByYear[year] ?? 2154;
+  const catId = baseId + month0;
+  return `https://www.pm.pa.gov.br/bg-e-adit/category/${catId}-${MONTH_SLUGS[month0]}.html`;
+}
+
+function formatDateBR(d: Date): string {
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${dd} ${MONTHS_FMT[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// ── Main handler ─────────────────────────────────────────────────────
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+  );
+
+  try {
+    // Determine current time in Brasilia (UTC-3)
+    const now = new Date();
+    const brasiliaStr = now.toLocaleString("en-US", { timeZone: "America/Sao_Paulo" });
+    const brasilia = new Date(brasiliaStr);
+
+    const day = brasilia.getDay();
+    const hour = brasilia.getHours();
+
+    // Only run on weekdays after 20h
+    if (day === 0 || day === 6 || hour < 20) {
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Fora do horário (dias úteis >= 20h)" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const todayStr = formatDateBR(brasilia);
+
+    // Check if already notified today
+    const { data: logEntry } = await supabase
+      .from("notification_log")
+      .select("id")
+      .eq("bg_date", todayStr)
+      .maybeSingle();
+
+    if (logEntry) {
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Já notificado hoje" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Call fetch-bg to check today's BG
+    const monthUrl = getCategoryUrl(brasilia.getFullYear(), brasilia.getMonth());
+
+    const bgRes = await fetch(
+      `${Deno.env.get("SUPABASE_URL")}/functions/v1/fetch-bg`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+        },
+        body: JSON.stringify({ url: monthUrl, includeAdit: false, targetDate: todayStr }),
+      }
+    );
+
+    if (!bgRes.ok) {
+      return new Response(
+        JSON.stringify({ error: "Falha ao verificar BG", status: bgRes.status }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const bgData = await bgRes.json();
+
+    if (!bgData.success || !bgData.todayBG) {
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Nenhum BG novo encontrado" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // BG found! Send push notifications to all subscribers
+    const { data: vapidRow } = await supabase
+      .from("vapid_keys")
+      .select("public_key, private_key")
+      .eq("id", 1)
+      .single();
+
+    if (!vapidRow) {
+      return new Response(
+        JSON.stringify({ error: "VAPID keys não configuradas" }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
+
+    const { data: subscriptions } = await supabase
+      .from("push_subscriptions")
+      .select("id, endpoint, p256dh, auth");
+
+    if (!subscriptions?.length) {
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Sem assinantes para notificar" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const payload = JSON.stringify({
+      title: "📋 Novo BG Publicado!",
+      body: `${bgData.todayBG.title} – ${todayStr}`,
+      url: "/",
+    });
+
+    let sentCount = 0;
+    const expiredIds: string[] = [];
+
+    for (const sub of subscriptions) {
+      const ok = await sendPush(
+        sub,
+        payload,
+        vapidRow.public_key,
+        vapidPrivateKeyJwk
+      );
+      if (ok) {
+        sentCount++;
+      } else {
+        expiredIds.push(sub.id);
+      }
+    }
+
+    // Clean up expired subscriptions
+    if (expiredIds.length > 0) {
+      await supabase
+        .from("push_subscriptions")
+        .delete()
+        .in("id", expiredIds);
+    }
+
+    // Log notification
+    await supabase.from("notification_log").insert({
+      bg_date: todayStr,
+      sent_count: sentCount,
+    });
+
+    return new Response(
+      JSON.stringify({
+        success: true,
+        sent: sentCount,
+        expired: expiredIds.length,
+        bg: bgData.todayBG.title,
+      }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Erro desconhecido";
+    console.error("check-bg-notify error:", msg);
+    return new Response(JSON.stringify({ error: msg }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});

@@ -14,7 +14,72 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      notification_log: {
+        Row: {
+          bg_date: string
+          id: string
+          notified_at: string | null
+          sent_count: number | null
+        }
+        Insert: {
+          bg_date: string
+          id?: string
+          notified_at?: string | null
+          sent_count?: number | null
+        }
+        Update: {
+          bg_date?: string
+          id?: string
+          notified_at?: string | null
+          sent_count?: number | null
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string | null
+          endpoint: string
+          id: string
+          p256dh: string
+        }
+        Insert: {
+          auth: string
+          created_at?: string | null
+          endpoint: string
+          id?: string
+          p256dh: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string | null
+          endpoint?: string
+          id?: string
+          p256dh?: string
+        }
+        Relationships: []
+      }
+      vapid_keys: {
+        Row: {
+          created_at: string | null
+          id: number
+          private_key: string
+          public_key: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: number
+          private_key: string
+          public_key: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: number
+          private_key?: string
+          public_key?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
