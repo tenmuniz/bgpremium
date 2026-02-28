@@ -32,7 +32,7 @@ const isAutoCheckWindow = () => {
 export function BGChecker() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<BGResponse | null>(null);
-  const [includeAdit, setIncludeAdit] = useState(false);
+  const [includeAdit, setIncludeAdit] = useState(true);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
