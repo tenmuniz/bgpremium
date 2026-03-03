@@ -319,7 +319,7 @@ Deno.serve(async (req) => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
         },
-        body: JSON.stringify({ url: monthUrl, includeAdit: false, targetDate: todayStr }),
+        body: JSON.stringify({ url: monthUrl, includeAdit: true, targetDate: todayStr }),
       }
     );
 
