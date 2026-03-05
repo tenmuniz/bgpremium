@@ -261,9 +261,11 @@ Deno.serve(async (req) => {
       );
     }
 
-    console.log('Buscando BGs de:', url);
+    // Site da PMPA está com certificado SSL expirado – usar HTTP como fallback
+    const safeUrl = url.replace(/^https:\/\/www\.pm\.pa\.gov\.br/i, 'http://www.pm.pa.gov.br');
+    console.log('Buscando BGs de:', safeUrl);
 
-    const targetUrl = new URL(url);
+    const targetUrl = new URL(safeUrl);
     const origin = `${targetUrl.protocol}//${targetUrl.host}`;
 
     const getSetCookie = (res: Response): string[] => {
@@ -302,9 +304,16 @@ Deno.serve(async (req) => {
       const headers = new Headers(rest.headers ?? undefined);
       const cookie = cookieHeader(cookieJar);
       if (cookie) headers.set('Cookie', cookie);
-      const res = await fetch(input, { ...rest, headers });
-      mergeCookies(cookieJar, getSetCookie(res));
-      return res;
+      // Timeout de 15s para evitar que a função fique pendurada
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(input, { ...rest, headers, signal: controller.signal });
+        mergeCookies(cookieJar, getSetCookie(res));
+        return res;
+      } finally {
+        clearTimeout(timeout);
+      }
     };
 
     const followRedirects = async (
@@ -350,70 +359,71 @@ Deno.serve(async (req) => {
 
     // If credentials provided, attempt Joomla login first.
     if (resolvedCredentials?.username && resolvedCredentials?.password) {
-      // O site usa Itemid específico para a tela de login; isso ajuda a manter o fluxo/return corretos.
-      const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
-      const loginPageRes = await fetchWithCookies(loginUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        cookieJar,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-        },
-      });
-      const loginPageHtml = await loginPageRes.text();
+      try {
+        // O site usa Itemid específico para a tela de login
+        const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
+        const loginPageRes = await fetchWithCookies(loginUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          cookieJar,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+          },
+        });
+        const loginPageHtml = await loginPageRes.text();
 
-      // Extract Joomla CSRF token: <input type="hidden" name="<random>" value="1" />
-      const tokenMatch = loginPageHtml.match(
-        /<input[^>]+type=["']hidden["'][^>]+name=["']([a-f0-9]{32})["'][^>]+value=["']1["'][^>]*>/i
-      );
-      const csrfTokenName = tokenMatch?.[1];
+        const tokenMatch = loginPageHtml.match(
+          /<input[^>]+type=["']hidden["'][^>]+name=["']([a-f0-9]{32})["'][^>]+value=["']1["'][^>]*>/i
+        );
+        const csrfTokenName = tokenMatch?.[1];
 
-      // Extract "return" if present (base64 encoded)
-      const returnMatch = loginPageHtml.match(
-        /<input[^>]+name=["']return["'][^>]+value=["']([^"']+)["'][^>]*>/i
-      );
-      const returnValue = returnMatch?.[1];
+        const returnMatch = loginPageHtml.match(
+          /<input[^>]+name=["']return["'][^>]+value=["']([^"']+)["'][^>]*>/i
+        );
+        const returnValue = returnMatch?.[1];
 
-      // Extract form action if present; otherwise use default login task URL.
-      const formActionMatch = loginPageHtml.match(/<form[^>]+action=["']([^"']+)["'][^>]*>/i);
-      const formAction = formActionMatch?.[1]
-        ? new URL(formActionMatch[1], origin).toString()
-        : `${origin}/index.php?option=com_users&task=user.login`;
+        const formActionMatch = loginPageHtml.match(/<form[^>]+action=["']([^"']+)["'][^>]*>/i);
+        const formAction = formActionMatch?.[1]
+          ? new URL(formActionMatch[1], origin).toString()
+          : `${origin}/index.php?option=com_users&task=user.login`;
 
-      if (!csrfTokenName) {
-        console.warn('Token CSRF não encontrado na página de login.');
+        if (!csrfTokenName) {
+          console.warn('Token CSRF não encontrado na página de login.');
+        }
+
+        const params = new URLSearchParams();
+        params.set('username', resolvedCredentials.username);
+        params.set('password', resolvedCredentials.password);
+        params.set('option', 'com_users');
+        params.set('task', 'user.login');
+        if (returnValue) params.set('return', returnValue);
+        if (csrfTokenName) params.set(csrfTokenName, '1');
+
+        const loginRes = await fetchWithCookies(formAction, {
+          method: 'POST',
+          redirect: 'manual',
+          cookieJar,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Origin': origin,
+            'Referer': loginUrl,
+          },
+          body: params.toString(),
+        });
+
+        await followRedirects(loginRes, cookieJar);
+      } catch (loginErr) {
+        console.warn('Login falhou (cert/timeout), continuando sem autenticação:', loginErr instanceof Error ? loginErr.message : loginErr);
+        // Continua sem autenticação – melhor retornar dados públicos do que falhar completamente
       }
-
-      const params = new URLSearchParams();
-      params.set('username', resolvedCredentials.username);
-      params.set('password', resolvedCredentials.password);
-      params.set('option', 'com_users');
-      params.set('task', 'user.login');
-      if (returnValue) params.set('return', returnValue);
-      if (csrfTokenName) params.set(csrfTokenName, '1');
-
-      const loginRes = await fetchWithCookies(formAction, {
-        method: 'POST',
-        redirect: 'manual',
-        cookieJar,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Origin': origin,
-          'Referer': loginUrl,
-        },
-        body: params.toString(),
-      });
-
-      // Follow redirects to ensure session cookie is established.
-      await followRedirects(loginRes, cookieJar);
     }
 
-    const response = await fetchWithCookies(url, {
+    const response = await fetchWithCookies(safeUrl, {
       method: 'GET',
       redirect: 'manual',
       cookieJar,
@@ -461,7 +471,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    const items = extractBGItems(html, url);
+    const items = extractBGItems(html, safeUrl);
     
     console.log(`Encontrados ${items.length} itens de BG`);
 
