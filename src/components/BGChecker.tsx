@@ -213,6 +213,9 @@ export function BGChecker() {
 
   const handleDirectDownload = async (item: BGItem) => {
     setDownloadingLink(item.link);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
     try {
       const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
       const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -221,47 +224,46 @@ export function BGChecker() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseKey}`,
-          'apikey': supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          apikey: supabaseKey,
         },
         body: JSON.stringify({ url: item.link }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({ error: `Erro ${res.status}` }));
         toast.error('Falha no download direto', {
-          description: errBody.error || 'Não foi possível baixar o arquivo.'
+          description: errBody.error || 'Não foi possível baixar o arquivo.',
         });
         return;
       }
 
       const blob = await res.blob();
-
       const filename =
         extractFilenameFromDisposition(res.headers.get('content-disposition')) ??
         `${item.title.replace(/\s+/g, ' ').trim()}.pdf`;
 
-      const file = new File([blob], filename, { type: 'application/pdf' });
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: filename });
-        toast.success('PDF compartilhado!');
-      } else {
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(blobUrl);
-        toast.success('Download iniciado');
-      }
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+      toast.success('Download iniciado');
     } catch (e) {
       toast.error('Falha no download direto', {
-        description: e instanceof Error ? e.message : 'Erro desconhecido.'
+        description:
+          e instanceof Error && e.name === 'AbortError'
+            ? 'O download demorou demais. Tente novamente.'
+            : e instanceof Error
+              ? e.message
+              : 'Erro desconhecido.',
       });
     } finally {
+      clearTimeout(timeout);
       setDownloadingLink(null);
     }
   };
