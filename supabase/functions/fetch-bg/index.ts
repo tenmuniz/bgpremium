@@ -261,11 +261,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Site da PMPA está com certificado SSL expirado – usar HTTP como fallback
-    const safeUrl = url.replace(/^https:\/\/www\.pm\.pa\.gov\.br/i, 'http://www.pm.pa.gov.br');
-    console.log('Buscando BGs de:', safeUrl);
+    // Tenta HTTPS primeiro; se falhar, tenta HTTP como fallback
+    console.log('Buscando BGs de:', url);
 
-    const targetUrl = new URL(safeUrl);
+    const targetUrl = new URL(url);
     const origin = `${targetUrl.protocol}//${targetUrl.host}`;
 
     const getSetCookie = (res: Response): string[] => {
@@ -304,9 +303,8 @@ Deno.serve(async (req) => {
       const headers = new Headers(rest.headers ?? undefined);
       const cookie = cookieHeader(cookieJar);
       if (cookie) headers.set('Cookie', cookie);
-      // Timeout de 15s para evitar que a função fique pendurada
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 25000);
+      const timeout = setTimeout(() => controller.abort(), 12000);
       try {
         const res = await fetch(input, { ...rest, headers, signal: controller.signal });
         mergeCookies(cookieJar, getSetCookie(res));
@@ -329,9 +327,7 @@ Deno.serve(async (req) => {
       ) {
         const location = current.headers.get('location');
         if (!location) break;
-        // Force HTTP to avoid expired SSL cert issues
-        let nextUrl = new URL(location, origin).toString();
-        nextUrl = nextUrl.replace(/^https:\/\/www\.pm\.pa\.gov\.br/i, 'http://www.pm.pa.gov.br');
+        const nextUrl = new URL(location, origin).toString();
         current = await fetchWithCookies(nextUrl, {
           method: 'GET',
           redirect: 'manual',
@@ -425,18 +421,29 @@ Deno.serve(async (req) => {
       }
     }
 
-    const response = await fetchWithCookies(safeUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      cookieJar,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      },
-    });
+    // Tenta buscar a página – HTTPS primeiro, HTTP como fallback
+    const fetchPage = async (pageUrl: string): Promise<Response> => {
+      const res = await fetchWithCookies(pageUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        cookieJar,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
+      });
+      return followRedirects(res, cookieJar);
+    };
 
-    const finalResponse = await followRedirects(response, cookieJar);
+    let finalResponse: Response;
+    try {
+      finalResponse = await fetchPage(url);
+    } catch (firstErr) {
+      console.warn('HTTPS falhou, tentando HTTP:', firstErr instanceof Error ? firstErr.message : firstErr);
+      const httpUrl = url.replace(/^https:/i, 'http:');
+      finalResponse = await fetchPage(httpUrl);
+    }
 
     if (!finalResponse.ok) {
       console.error('Erro ao buscar página:', finalResponse.status);
@@ -473,7 +480,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    const items = extractBGItems(html, safeUrl);
+    const items = extractBGItems(html, url);
     
     console.log(`Encontrados ${items.length} itens de BG`);
 
