@@ -141,14 +141,17 @@ export function BGChecker() {
 
   const handleCheck = () => performCheck(false);
 
-  // Auto-check a cada 5 minutos (apenas quando a data selecionada é hoje)
+  // BG do dia já foi encontrado? Se sim, não precisa mais verificar automaticamente.
+  const bgFoundToday = result?.success && matchedItems.length > 0 && isSelectedDateToday;
+
+  // Auto-check a cada 5 minutos (apenas quando a data selecionada é hoje e BG ainda não foi encontrado)
   useEffect(() => {
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
 
-    if (!autoCheck || !isSelectedDateToday) {
+    if (!autoCheck || !isSelectedDateToday || bgFoundToday) {
       setNextCheckTime(null);
       return;
     }
@@ -158,7 +161,6 @@ export function BGChecker() {
         performCheck(true);
         setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
       } else if (immediate) {
-        // Fora da janela – não verifica, mas agenda próxima tentativa
         setNextCheckTime(new Date(Date.now() + AUTO_CHECK_INTERVAL));
       }
     };
@@ -173,7 +175,7 @@ export function BGChecker() {
         intervalRef.current = null;
       }
     };
-  }, [autoCheck, isSelectedDateToday, performCheck]);
+  }, [autoCheck, isSelectedDateToday, performCheck, bgFoundToday]);
 
   const extractFilenameFromDisposition = (contentDisposition: string | null): string | null => {
     if (!contentDisposition) return null;
@@ -365,7 +367,13 @@ export function BGChecker() {
           </p>
         )}
 
-        {autoCheck && isSelectedDateToday && !isAutoCheckWindow() && (
+        {autoCheck && isSelectedDateToday && bgFoundToday && (
+          <p className="text-xs text-success text-center italic">
+            ✅ BG do dia encontrado — verificação pausada até amanhã.
+          </p>
+        )}
+
+        {autoCheck && isSelectedDateToday && !bgFoundToday && !isAutoCheckWindow() && (
           <p className="text-xs text-muted-foreground text-center italic">
             Ativa somente em dias úteis a partir das 20h.
           </p>
