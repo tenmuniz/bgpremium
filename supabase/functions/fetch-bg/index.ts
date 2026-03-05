@@ -306,7 +306,7 @@ Deno.serve(async (req) => {
       if (cookie) headers.set('Cookie', cookie);
       // Timeout de 15s para evitar que a função fique pendurada
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
       try {
         const res = await fetch(input, { ...rest, headers, signal: controller.signal });
         mergeCookies(cookieJar, getSetCookie(res));
@@ -329,7 +329,9 @@ Deno.serve(async (req) => {
       ) {
         const location = current.headers.get('location');
         if (!location) break;
-        const nextUrl = new URL(location, origin).toString();
+        // Force HTTP to avoid expired SSL cert issues
+        let nextUrl = new URL(location, origin).toString();
+        nextUrl = nextUrl.replace(/^https:\/\/www\.pm\.pa\.gov\.br/i, 'http://www.pm.pa.gov.br');
         current = await fetchWithCookies(nextUrl, {
           method: 'GET',
           redirect: 'manual',
