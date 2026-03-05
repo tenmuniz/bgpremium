@@ -214,27 +214,31 @@ export function BGChecker() {
   const handleDirectDownload = async (item: BGItem) => {
     setDownloadingLink(item.link);
     try {
-      const { data, error, response } = await supabase.functions.invoke('download-bg', {
-        body: { url: item.link }
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+      const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+
+      const res = await fetch(`${supabaseUrl}/functions/v1/download-bg`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${supabaseKey}`,
+          'apikey': supabaseKey,
+        },
+        body: JSON.stringify({ url: item.link }),
       });
 
-      if (error) {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ error: `Erro ${res.status}` }));
         toast.error('Falha no download direto', {
-          description: error.message || 'Não foi possível baixar o arquivo.'
+          description: errBody.error || 'Não foi possível baixar o arquivo.'
         });
         return;
       }
 
-      const blob = data as Blob;
-      if (!(blob instanceof Blob)) {
-        toast.error('Falha no download direto', {
-          description: 'Resposta inesperada do servidor.'
-        });
-        return;
-      }
+      const blob = await res.blob();
 
       const filename =
-        extractFilenameFromDisposition(response?.headers.get('content-disposition') ?? null) ??
+        extractFilenameFromDisposition(res.headers.get('content-disposition')) ??
         `${item.title.replace(/\s+/g, ' ').trim()}.pdf`;
 
       const file = new File([blob], filename, { type: 'application/pdf' });
