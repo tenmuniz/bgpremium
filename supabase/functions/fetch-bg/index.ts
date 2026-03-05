@@ -508,6 +508,23 @@ Deno.serve(async (req) => {
   } catch (error) {
     console.error('Erro ao processar requisição:', error);
     const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
+    
+    // Detect timeout/connection errors and return a friendlier response
+    const isTimeout = errorMessage.includes('aborted') || errorMessage.includes('AbortError');
+    const isCertError = errorMessage.includes('certificate') || errorMessage.includes('ssl') || errorMessage.includes('tls');
+    const isConnectionError = isTimeout || isCertError || errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENOTFOUND');
+    
+    if (isConnectionError) {
+      return new Response(
+        JSON.stringify({ 
+          success: false, 
+          siteOffline: true,
+          error: 'Site da PMPA temporariamente indisponível. Tente novamente mais tarde.' 
+        } as BGResponse & { siteOffline: boolean }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
     return new Response(
       JSON.stringify({ success: false, error: errorMessage } as BGResponse),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

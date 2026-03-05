@@ -38,6 +38,8 @@ export function BGChecker() {
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
   const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
+  const [consecutiveErrors, setConsecutiveErrors] = useState(0);
+  const [siteOffline, setSiteOffline] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isLoadingRef = useRef(false);
   const [pushSupported] = useState(() => isPushSupported());
@@ -110,12 +112,24 @@ export function BGChecker() {
       setResult(response);
       setLastCheckTime(new Date());
 
-      if (response.success && response.auth?.attempted && response.auth.success && !silent) {
-        toast.success('Login realizado com sucesso');
+      // Check if site is offline
+      const offline = (response as any)?.siteOffline === true;
+      setSiteOffline(offline);
+
+      if (!response.success) {
+        setConsecutiveErrors(prev => prev + 1);
+        if (!silent) {
+          toast.error(offline ? 'Site indisponível' : 'Erro ao verificar', {
+            description: response.error
+          });
+        }
+      } else {
+        setConsecutiveErrors(0);
+        setSiteOffline(false);
       }
 
-      if (!response.success && !silent) {
-        toast.error('Erro ao verificar', { description: response.error });
+      if (response.success && response.auth?.attempted && response.auth.success && !silent) {
+        toast.success('Login realizado com sucesso');
       }
 
       // Notificar se encontrou BG novo em verificação automática
@@ -130,6 +144,7 @@ export function BGChecker() {
         }
       }
     } catch (error) {
+      setConsecutiveErrors(prev => prev + 1);
       if (!silent) {
         toast.error('Erro de conexão', { description: 'Não foi possível conectar ao servidor' });
       }
@@ -139,7 +154,7 @@ export function BGChecker() {
     }
   }, [selectedDate, includeAdit, selectedDateStr]);
 
-  const handleCheck = () => performCheck(false);
+  const handleCheck = () => { setConsecutiveErrors(0); performCheck(false); };
 
   // BG do dia já foi encontrado? Se sim, não precisa mais verificar automaticamente.
   const bgFoundToday = result?.success && matchedItems.length > 0 && isSelectedDateToday;
@@ -151,7 +166,10 @@ export function BGChecker() {
       intervalRef.current = null;
     }
 
-    if (!autoCheck || !isSelectedDateToday || bgFoundToday) {
+    // Pause auto-check after 3 consecutive errors (site likely down)
+    const errorPause = consecutiveErrors >= 3;
+
+    if (!autoCheck || !isSelectedDateToday || bgFoundToday || errorPause) {
       setNextCheckTime(null);
       return;
     }
@@ -175,7 +193,7 @@ export function BGChecker() {
         intervalRef.current = null;
       }
     };
-  }, [autoCheck, isSelectedDateToday, performCheck, bgFoundToday]);
+  }, [autoCheck, isSelectedDateToday, performCheck, bgFoundToday, consecutiveErrors]);
 
   const extractFilenameFromDisposition = (contentDisposition: string | null): string | null => {
     if (!contentDisposition) return null;
@@ -373,7 +391,19 @@ export function BGChecker() {
           </p>
         )}
 
-        {autoCheck && isSelectedDateToday && !bgFoundToday && !isAutoCheckWindow() && (
+        {autoCheck && isSelectedDateToday && !bgFoundToday && consecutiveErrors >= 3 && (
+          <p className="text-xs text-amber-500 text-center italic">
+            ⚠️ Site da PMPA indisponível — verificação pausada.
+            <button 
+              onClick={() => { setConsecutiveErrors(0); performCheck(false); }}
+              className="ml-1 underline hover:no-underline"
+            >
+              Tentar novamente
+            </button>
+          </p>
+        )}
+
+        {autoCheck && isSelectedDateToday && !bgFoundToday && consecutiveErrors < 3 && !isAutoCheckWindow() && (
           <p className="text-xs text-muted-foreground text-center italic">
             Ativa somente em dias úteis a partir das 20h.
           </p>
@@ -381,7 +411,17 @@ export function BGChecker() {
       </div>
 
 
-      {result && (
+      {siteOffline && result && !result.success && (
+        <div className="card-elevated p-6 space-y-3 animate-in fade-in-50 slide-in-from-bottom-4 duration-300 text-center">
+          <p className="text-2xl">🔌</p>
+          <p className="text-sm font-medium text-foreground">Site da PMPA temporariamente indisponível</p>
+          <p className="text-xs text-muted-foreground">
+            O servidor está fora do ar ou com problemas de certificado SSL. A verificação será retomada automaticamente quando o site voltar.
+          </p>
+        </div>
+      )}
+
+      {result && !siteOffline && (
         <div className="card-elevated p-6 space-y-4 animate-in fade-in-50 slide-in-from-bottom-4 duration-300">
           {result.auth?.attempted && (
             <p
