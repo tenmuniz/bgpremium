@@ -80,6 +80,63 @@ export type Database = {
         }
         Relationships: []
       }
+      whatsapp_recipients: {
+        Row: {
+          active: boolean
+          created_at: string
+          id: string
+          name: string
+          phone: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          id?: string
+          name: string
+          phone: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          id?: string
+          name?: string
+          phone?: string
+        }
+        Relationships: []
+      }
+      whatsapp_send_log: {
+        Row: {
+          bg_date: string
+          bg_title: string | null
+          error_message: string | null
+          id: string
+          recipient_name: string | null
+          recipient_phone: string
+          sent_at: string
+          success: boolean
+        }
+        Insert: {
+          bg_date: string
+          bg_title?: string | null
+          error_message?: string | null
+          id?: string
+          recipient_name?: string | null
+          recipient_phone: string
+          sent_at?: string
+          success: boolean
+        }
+        Update: {
+          bg_date?: string
+          bg_title?: string | null
+          error_message?: string | null
+          id?: string
+          recipient_name?: string | null
+          recipient_phone?: string
+          sent_at?: string
+          success?: boolean
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
