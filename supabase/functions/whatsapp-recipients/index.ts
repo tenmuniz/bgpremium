@@ -53,12 +53,17 @@ const resolveInviteToJid = async (
   }
 
   const data = await res.json().catch(() => ({} as Record<string, unknown>));
-  // A API costuma retornar { id: "...@g.us", ... } ou { groupJid: "..." }
+  const d = data as Record<string, unknown>;
+  const group = (d.group ?? {}) as Record<string, unknown>;
+  // uazapi pode retornar { group: { JID: "...@g.us" } } ou { id }, { groupJid }, { jid }
   const jid =
-    (data as Record<string, unknown>).id ??
-    (data as Record<string, unknown>).groupJid ??
-    (data as Record<string, unknown>).jid ??
-    ((data as Record<string, unknown>).group as Record<string, unknown> | undefined)?.id;
+    group.JID ??
+    group.jid ??
+    group.id ??
+    d.JID ??
+    d.id ??
+    d.groupJid ??
+    d.jid;
 
   if (typeof jid !== "string" || !isGroupJid(jid)) {
     throw new Error(`Resposta inesperada da API ao resolver link: ${JSON.stringify(data).slice(0, 200)}`);
