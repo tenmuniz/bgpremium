@@ -404,6 +404,22 @@ Deno.serve(async (req) => {
     });
 
     // Best-effort: send PDF via WhatsApp to registered recipients
+    // Envia BG + todos os aditamentos do dia
+    const todaysItems = Array.isArray(bgData.items)
+      ? bgData.items
+          .filter((it: any) => it?.date === todayStr && it?.link)
+          .map((it: any) => ({
+            url: it.link,
+            title: it.title,
+            isAdit: Boolean(it.isAdit),
+            number: it.number ?? null,
+          }))
+      : [{
+          url: bgData.todayBG.link,
+          title: bgData.todayBG.title,
+          isAdit: false,
+        }];
+
     let whatsappResult: unknown = null;
     try {
       const waRes = await fetch(
@@ -415,8 +431,7 @@ Deno.serve(async (req) => {
             Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
           },
           body: JSON.stringify({
-            bgUrl: bgData.todayBG.link,
-            bgTitle: bgData.todayBG.title,
+            items: todaysItems,
             bgDate: todayStr,
           }),
         },
