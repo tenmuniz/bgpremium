@@ -35,6 +35,7 @@ export function BGChecker() {
   const [includeAdit, setIncludeAdit] = useState(true);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
+  const [sendingWhatsAppLink, setSendingWhatsAppLink] = useState<string | null>(null);
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
   const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
