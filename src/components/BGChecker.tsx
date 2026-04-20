@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
