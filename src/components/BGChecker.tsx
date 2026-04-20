@@ -269,6 +269,35 @@ export function BGChecker() {
     }
   };
 
+  const handleSendWhatsApp = async (item: BGItem) => {
+    setSendingWhatsAppLink(item.link);
+    try {
+      const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
+        body: {
+          bgUrl: item.link,
+          bgTitle: item.title,
+          bgDate: item.date,
+        },
+      });
+      if (error) throw error;
+      const r = data as { success?: boolean; sent?: number; failed?: number; total?: number; skipped?: boolean; reason?: string; error?: string };
+      if (r.error) throw new Error(r.error);
+      if (r.skipped) {
+        toast.info('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
+      } else {
+        toast.success(`Enviado para ${r.sent}/${r.total} destinatário(s)`, {
+          description: r.failed ? `${r.failed} falharam — verifique os números.` : undefined,
+        });
+      }
+    } catch (e) {
+      toast.error('Falha ao enviar via WhatsApp', {
+        description: e instanceof Error ? e.message : 'Erro desconhecido',
+      });
+    } finally {
+      setSendingWhatsAppLink(null);
+    }
+  };
+
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
       {/* Header com data + sino de notificação */}
