@@ -1,69 +1,43 @@
 
 
-## Envio do BG por WhatsApp via whatsapi.my
+## Enviar BG + todos os aditamentos do dia via WhatsApp
 
-Quando o sistema detectar um BG novo, ele vai baixar o PDF e enviar automaticamente para os números cadastrados via API do whatsapi.my.
+Hoje o sistema envia apenas **um arquivo por vez** (o BG principal no automático, ou um item específico no manual). Vou ajustar para que **todos os documentos do dia** (BG + aditamentos) sejam enviados juntos, tanto no fluxo automático quanto manualmente, com um único clique.
 
-### O que vamos construir
+### O que vai mudar para você
 
-**1. Cadastro de números (UI)**
-- Nova seção em `SettingsDialog.tsx`: lista de destinatários WhatsApp (nome + número com DDI/DDD).
-- Botões: adicionar, editar, remover. Validação de formato (apenas dígitos, 10–15 caracteres).
-- Os números ficam salvos no backend, então qualquer pessoa que abrir o app pode gerenciar a lista.
+**1. Envio automático (cron noturno)**
+- Quando detectar que o BG do dia foi publicado, o sistema pega **todos os documentos daquele dia** (BG + ADIT 1, 2, 3...) e envia cada PDF, em sequência, para todos os destinatários ativos (contatos e grupos).
+- A notificação push continua com o BG principal, mas a legenda no WhatsApp indica quantos arquivos estão sendo enviados (ex.: "📋 Novo BG: 20 ABR 2026 — Arquivo 1 de 3").
 
-**2. Backend: tabela e API**
-- Nova tabela `whatsapp_recipients` (id, name, phone, active, created_at).
-- RLS pública (SELECT/INSERT/UPDATE/DELETE para `anon`), já que o app não tem login — mesmo padrão das outras tabelas.
-- Edge Function `whatsapp-recipients` (CRUD) chamada pelo frontend.
+**2. Envio manual (na tela principal)**
+- Cada documento listado continua tendo seu botão **WhatsApp** individual (envia só aquele).
+- **Novidade:** quando houver 2+ documentos do dia, aparece acima da lista um botão **"Enviar tudo via WhatsApp"** que dispara todos os arquivos de uma vez.
+- Toast mostra progresso: "Enviado 3 arquivos para 5 destinatários (1 falha)".
 
-**3. Edge Function `send-bg-whatsapp`**
-- Recebe: nada (busca tudo internamente) ou `{ bgUrl, bgTitle }`.
-- Lógica:
-  1. Chama `download-bg` internamente para obter o PDF como blob.
-  2. Lê todos os números ativos de `whatsapp_recipients`.
-  3. Para cada número, chama a API do whatsapi.my enviando o PDF + legenda (`"📋 Novo BG: {título} – {data}"`).
-  4. Registra resultado (sucesso/erro por número) em log.
-- Token da API guardado como secret `WHATSAPI_TOKEN` (e `WHATSAPI_URL` se precisar configurar).
+### Como funciona por baixo (técnico)
 
-**4. Integração com `check-bg-notify`**
-- Após enviar push com sucesso, chama `send-bg-whatsapp` na mesma execução.
-- Se WhatsApp falhar, push já foi enviado — não bloqueia o fluxo.
-- Mesmo guard do `notification_log`: só dispara uma vez por dia.
+**Edge Function `send-bg-whatsapp`** — aceita dois modos:
+- Modo atual (compatibilidade): `{ bgUrl, bgTitle, bgDate }` → envia 1 arquivo.
+- Modo novo: `{ items: [{url, title, isAdit, number}], bgDate }` → baixa cada PDF via `download-bg`, e para cada destinatário envia em sequência (loop dentro do loop), com `caption` enumerado: `📋 BG 20 ABR 2026 (1/3): BG N 75`.
+- Loga cada envio individualmente em `whatsapp_send_log` (já tem coluna `bg_title` por arquivo).
+- Pequeno `await sleep(800ms)` entre envios pro mesmo destinatário evita rate-limit/bloqueio do WhatsApp.
 
-**5. Botão manual (opcional, recomendado)**
-- Em `BGChecker.tsx`, ao lado do botão "Baixar PDF", adicionar "Enviar no WhatsApp" para disparo manual durante testes.
+**Edge Function `check-bg-notify`** — depois de detectar BG novo:
+- Em vez de chamar `send-bg-whatsapp` só com `bgData.todayBG`, vai filtrar `bgData.items` pela data de hoje (BG + todos ADITs daquela data) e mandar a lista completa no payload `items`.
 
-### O que preciso de você antes de implementar
+**Frontend `BGChecker.tsx`**:
+- Nova função `handleSendAllWhatsApp()` que monta a lista a partir de `matchedItems` e chama a edge com `items[]`.
+- Botão "Enviar tudo via WhatsApp" renderizado quando `matchedItems.length >= 2`, com loader e toast de resultado consolidado.
 
-1. **Endpoint exato da API** do whatsapi.my (URL completa, ex.: `https://api.whatsapi.my/v1/sendDocument`).
-2. **Formato do payload** (multipart com arquivo? base64? URL pública?).
-3. **Cabeçalho de autenticação** (`Authorization: Bearer ...`, `apikey: ...`, query param?).
-4. **Token da API** — vou pedir como secret quando começar a codificar.
+### Arquivos afetados
 
-### Detalhes técnicos
+- `supabase/functions/send-bg-whatsapp/index.ts` — aceita `items[]` ou modo single legado.
+- `supabase/functions/check-bg-notify/index.ts` — passa lista de aditamentos do dia.
+- `src/components/BGChecker.tsx` — botão "Enviar tudo" + handler.
 
-```text
-Cron (a cada 5 min)
-   └─> check-bg-notify
-         ├─> fetch-bg (verifica novo BG)
-         ├─> envia push (loop subscribers)
-         ├─> NEW: chama send-bg-whatsapp
-         │     ├─> download-bg (baixa PDF)
-         │     ├─> lê whatsapp_recipients
-         │     └─> POST whatsapi.my/sendDocument (loop números)
-         └─> grava notification_log
-```
+### Fora de escopo (não vou fazer agora)
 
-Tabela:
-```sql
-create table public.whatsapp_recipients (
-  id uuid primary key default gen_random_uuid(),
-  name text not null,
-  phone text not null,
-  active boolean not null default true,
-  created_at timestamptz default now()
-);
-```
-
-Aviso de segurança: como não há login no app, qualquer um que acesse a URL pode adicionar/remover números. Se isso for um problema, depois podemos adicionar uma senha simples na tela de Configurações.
+- Reagrupar os arquivos num único PDF combinado (ficaria um arquivão pesado e quebra a granularidade no log).
+- Histórico visual dos envios em lote — pode virar uma próxima feature em cima de `whatsapp_send_log`.
 
