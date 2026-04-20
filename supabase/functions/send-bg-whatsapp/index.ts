@@ -12,9 +12,10 @@ const json = (data: unknown, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-const blobToBase64 = async (buf: ArrayBuffer): Promise<string> => {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const blobToBase64 = (buf: ArrayBuffer): string => {
   const bytes = new Uint8Array(buf);
-  // Chunked to avoid call-stack issues on large PDFs
   let binary = "";
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -22,6 +23,20 @@ const blobToBase64 = async (buf: ArrayBuffer): Promise<string> => {
   }
   return btoa(binary);
 };
+
+interface SendItem {
+  url: string;
+  title: string;
+  isAdit?: boolean;
+  number?: string | null;
+}
+
+interface PreparedFile {
+  title: string;
+  isAdit: boolean;
+  docName: string;
+  base64: string;
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -41,43 +56,75 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const bgUrl = String(body.bgUrl ?? "");
-    const bgTitle = String(body.bgTitle ?? "Boletim Geral");
+
+    // Modo novo (items[]) ou legado (bgUrl/bgTitle)
     const bgDate = String(body.bgDate ?? new Date().toLocaleDateString("pt-BR"));
+    let items: SendItem[] = [];
 
-    if (!bgUrl) return json({ error: "bgUrl é obrigatório" }, 400);
-
-    // 1. Download PDF via download-bg
-    const dlRes = await fetch(`${supabaseUrl}/functions/v1/download-bg`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${serviceKey}`,
-      },
-      body: JSON.stringify({ url: bgUrl }),
-    });
-
-    if (!dlRes.ok) {
-      const errTxt = await dlRes.text().catch(() => "");
-      return json({ error: `Falha ao baixar PDF: ${dlRes.status}`, details: errTxt }, 502);
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      items = body.items.map((it: any) => ({
+        url: String(it.url ?? ""),
+        title: String(it.title ?? "Boletim Geral"),
+        isAdit: Boolean(it.isAdit),
+        number: it.number ?? null,
+      })).filter((it: SendItem) => it.url);
+    } else if (body.bgUrl) {
+      items = [{
+        url: String(body.bgUrl),
+        title: String(body.bgTitle ?? "Boletim Geral"),
+        isAdit: false,
+        number: null,
+      }];
     }
 
-    const cd = dlRes.headers.get("content-disposition") ?? "";
-    const filenameStar = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-    const filenameRaw = cd.match(/filename=([^;]+)/i)?.[1]?.replace(/"/g, "").trim();
-    let docName = "BG.pdf";
-    if (filenameStar) {
-      try { docName = decodeURIComponent(filenameStar); } catch { docName = filenameStar; }
-    } else if (filenameRaw) {
-      docName = filenameRaw;
-    } else {
-      docName = `${bgTitle.replace(/[\\/:*?"<>|]+/g, " ").trim()}.pdf`;
+    if (items.length === 0) {
+      return json({ error: "Nenhum item para enviar (forneça items[] ou bgUrl)" }, 400);
     }
 
-    const pdfBuf = await dlRes.arrayBuffer();
-    const pdfBase64 = await blobToBase64(pdfBuf);
+    // 1. Baixar todos os PDFs uma vez (em sequência para não sobrecarregar)
+    const prepared: PreparedFile[] = [];
+    for (const it of items) {
+      const dlRes = await fetch(`${supabaseUrl}/functions/v1/download-bg`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${serviceKey}`,
+        },
+        body: JSON.stringify({ url: it.url }),
+      });
 
-    // 2. Active recipients (contacts + groups)
+      if (!dlRes.ok) {
+        const errTxt = await dlRes.text().catch(() => "");
+        console.error(`Falha ao baixar ${it.title}: ${dlRes.status} ${errTxt}`);
+        continue; // pula esse arquivo, segue os outros
+      }
+
+      const cd = dlRes.headers.get("content-disposition") ?? "";
+      const filenameStar = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      const filenameRaw = cd.match(/filename=([^;]+)/i)?.[1]?.replace(/"/g, "").trim();
+      let docName = "BG.pdf";
+      if (filenameStar) {
+        try { docName = decodeURIComponent(filenameStar); } catch { docName = filenameStar; }
+      } else if (filenameRaw) {
+        docName = filenameRaw;
+      } else {
+        docName = `${it.title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.pdf`;
+      }
+
+      const buf = await dlRes.arrayBuffer();
+      prepared.push({
+        title: it.title,
+        isAdit: it.isAdit ?? false,
+        docName,
+        base64: blobToBase64(buf),
+      });
+    }
+
+    if (prepared.length === 0) {
+      return json({ error: "Falha ao baixar todos os arquivos" }, 502);
+    }
+
+    // 2. Destinatários ativos
     const { data: recipients, error: recErr } = await supabase
       .from("whatsapp_recipients")
       .select("id, name, phone, active, kind")
@@ -88,63 +135,82 @@ Deno.serve(async (req) => {
       return json({ skipped: true, reason: "Nenhum destinatário ativo", sent: 0 });
     }
 
-    const caption = `📋 Novo BG: ${bgTitle} – ${bgDate}`;
-
     let sent = 0;
     let failed = 0;
-    const results: Array<{ phone: string; success: boolean; error?: string }> = [];
+    const results: Array<{ phone: string; title: string; success: boolean; error?: string }> = [];
 
+    const total = prepared.length;
+
+    // 3. Para cada destinatário, envia todos os arquivos em sequência
     for (const r of recipients) {
-      try {
-        const res = await fetch(`${wapiUrl}/send/media`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            token: wapiToken,
-          },
-          body: JSON.stringify({
-            number: r.phone,
-            type: "document",
-            file: pdfBase64,
-            docName,
-            mimetype: "application/pdf",
-            text: caption,
-          }),
-        });
+      for (let idx = 0; idx < prepared.length; idx++) {
+        const file = prepared[idx];
+        const caption = total > 1
+          ? `📋 BG ${bgDate} (${idx + 1}/${total}): ${file.title}`
+          : `📋 Novo BG: ${file.title} – ${bgDate}`;
 
-        const ok = res.ok;
-        let errMsg: string | undefined;
-        if (!ok) {
-          errMsg = (await res.text().catch(() => "")) || `HTTP ${res.status}`;
+        try {
+          const res = await fetch(`${wapiUrl}/send/media`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              token: wapiToken,
+            },
+            body: JSON.stringify({
+              number: r.phone,
+              type: "document",
+              file: file.base64,
+              docName: file.docName,
+              mimetype: "application/pdf",
+              text: caption,
+            }),
+          });
+
+          const ok = res.ok;
+          let errMsg: string | undefined;
+          if (!ok) {
+            errMsg = (await res.text().catch(() => "")) || `HTTP ${res.status}`;
+          }
+
+          if (ok) sent++; else failed++;
+          results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
+
+          await supabase.from("whatsapp_send_log").insert({
+            bg_date: bgDate,
+            bg_title: file.title,
+            recipient_phone: r.phone,
+            recipient_name: r.name,
+            success: ok,
+            error_message: errMsg ?? null,
+          });
+        } catch (e) {
+          failed++;
+          const errMsg = e instanceof Error ? e.message : "Erro desconhecido";
+          results.push({ phone: r.phone, title: file.title, success: false, error: errMsg });
+          await supabase.from("whatsapp_send_log").insert({
+            bg_date: bgDate,
+            bg_title: file.title,
+            recipient_phone: r.phone,
+            recipient_name: r.name,
+            success: false,
+            error_message: errMsg,
+          });
         }
 
-        if (ok) sent++; else failed++;
-        results.push({ phone: r.phone, success: ok, error: errMsg });
-
-        await supabase.from("whatsapp_send_log").insert({
-          bg_date: bgDate,
-          bg_title: bgTitle,
-          recipient_phone: r.phone,
-          recipient_name: r.name,
-          success: ok,
-          error_message: errMsg ?? null,
-        });
-      } catch (e) {
-        failed++;
-        const errMsg = e instanceof Error ? e.message : "Erro desconhecido";
-        results.push({ phone: r.phone, success: false, error: errMsg });
-        await supabase.from("whatsapp_send_log").insert({
-          bg_date: bgDate,
-          bg_title: bgTitle,
-          recipient_phone: r.phone,
-          recipient_name: r.name,
-          success: false,
-          error_message: errMsg,
-        });
+        // Anti-rate-limit entre envios consecutivos pro mesmo destinatário
+        if (idx < prepared.length - 1) await sleep(800);
       }
     }
 
-    return json({ success: true, sent, failed, total: recipients.length, results });
+    return json({
+      success: true,
+      sent,
+      failed,
+      files: prepared.length,
+      recipients: recipients.length,
+      total: prepared.length * recipients.length,
+      results,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("send-bg-whatsapp error:", msg);

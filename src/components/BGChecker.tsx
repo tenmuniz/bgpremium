@@ -36,6 +36,7 @@ export function BGChecker() {
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
   const [sendingWhatsAppLink, setSendingWhatsAppLink] = useState<string | null>(null);
+  const [sendingAllWhatsApp, setSendingAllWhatsApp] = useState(false);
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
   const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
@@ -298,6 +299,48 @@ export function BGChecker() {
     }
   };
 
+  const handleSendAllWhatsApp = async () => {
+    if (matchedItems.length === 0) return;
+    setSendingAllWhatsApp(true);
+    try {
+      const items = matchedItems.map((i) => ({
+        url: i.link,
+        title: i.title,
+        isAdit: i.isAdit,
+        number: i.number,
+      }));
+      const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
+        body: { items, bgDate: selectedDateStr },
+      });
+      if (error) throw error;
+      const r = data as {
+        success?: boolean;
+        sent?: number;
+        failed?: number;
+        files?: number;
+        recipients?: number;
+        skipped?: boolean;
+        reason?: string;
+        error?: string;
+      };
+      if (r.error) throw new Error(r.error);
+      if (r.skipped) {
+        toast.info('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
+      } else {
+        toast.success(
+          `Enviados ${r.sent} envio(s) — ${r.files} arquivo(s) × ${r.recipients} destinatário(s)`,
+          { description: r.failed ? `${r.failed} falharam — verifique o histórico.` : undefined },
+        );
+      }
+    } catch (e) {
+      toast.error('Falha ao enviar tudo via WhatsApp', {
+        description: e instanceof Error ? e.message : 'Erro desconhecido',
+      });
+    } finally {
+      setSendingAllWhatsApp(false);
+    }
+  };
+
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
       {/* Header com data + sino de notificação */}
@@ -485,6 +528,22 @@ export function BGChecker() {
                     <p className="text-center text-sm text-muted-foreground">
                       Documentos de <span className="font-medium text-foreground">{selectedDateStr}</span>
                     </p>
+
+                    {matchedItems.length >= 2 && (
+                      <Button
+                        onClick={handleSendAllWhatsApp}
+                        disabled={sendingAllWhatsApp}
+                        className="w-full h-10"
+                        size="sm"
+                      >
+                        {sendingAllWhatsApp ? (
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        ) : (
+                          <MessageCircle className="w-4 h-4 mr-2" />
+                        )}
+                        Enviar tudo via WhatsApp ({matchedItems.length} arquivos)
+                      </Button>
+                    )}
 
                     <div className="space-y-2">
                       {matchedItems.map((item) => (
