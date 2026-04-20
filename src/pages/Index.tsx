@@ -60,11 +60,7 @@ const Index = () => {
         </div>
       </footer>
 
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        onSaveCredentials={() => { /* credentials handled elsewhere if needed */ }}
-      />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 };
