@@ -514,7 +514,7 @@ export function BGChecker() {
                               </p>
                             </div>
 
-                            <div className="shrink-0">
+                            <div className="shrink-0 flex flex-col gap-2">
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -528,6 +528,20 @@ export function BGChecker() {
                                   <Download className="w-4 h-4 mr-2" />
                                 )}
                                 Baixar PDF
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleSendWhatsApp(item)}
+                                disabled={sendingWhatsAppLink === item.link}
+                                className="h-9"
+                              >
+                                {sendingWhatsAppLink === item.link ? (
+                                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                  <MessageCircle className="w-4 h-4 mr-2" />
+                                )}
+                                WhatsApp
                               </Button>
                             </div>
                           </div>
