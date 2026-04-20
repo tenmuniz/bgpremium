@@ -85,6 +85,7 @@ export type Database = {
           active: boolean
           created_at: string
           id: string
+          kind: string
           name: string
           phone: string
         }
@@ -92,6 +93,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           id?: string
+          kind?: string
           name: string
           phone: string
         }
@@ -99,6 +101,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           id?: string
+          kind?: string
           name?: string
           phone?: string
         }
