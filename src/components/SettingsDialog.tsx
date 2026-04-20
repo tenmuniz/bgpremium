@@ -9,18 +9,14 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-import type { BGCredentials } from '@/lib/bg-api';
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  credentials?: BGCredentials;
-  onSaveCredentials: (credentials?: BGCredentials) => void;
 }
 
 interface Recipient {
@@ -32,7 +28,6 @@ interface Recipient {
 
 const sanitizePhone = (raw: string) => raw.replace(/\D+/g, '');
 const formatPhoneDisplay = (p: string) => {
-  // Show as +55 91 99999-9999 (best-effort); fallback to raw
   if (!/^\d{10,15}$/.test(p)) return p;
   if (p.length >= 12) {
     const cc = p.slice(0, p.length - 11);
@@ -44,16 +39,7 @@ const formatPhoneDisplay = (p: string) => {
   return p;
 };
 
-export function SettingsDialog({
-  open,
-  onOpenChange,
-  credentials,
-  onSaveCredentials,
-}: SettingsDialogProps) {
-  const [username, setUsername] = useState(credentials?.username ?? '');
-  const [password, setPassword] = useState(credentials?.password ?? '');
-  const [rememberCredentials, setRememberCredentials] = useState(Boolean(credentials));
-
+export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [newName, setNewName] = useState('');
@@ -97,7 +83,7 @@ export function SettingsDialog({
         body: { action: 'create', name: newName.trim(), phone },
       });
       if (error) throw error;
-      const r = (data as { recipient?: Recipient; error?: string });
+      const r = data as { recipient?: Recipient; error?: string };
       if (r.error) throw new Error(r.error);
       setRecipients((prev) => [...prev, r.recipient!]);
       setNewName('');
@@ -145,109 +131,42 @@ export function SettingsDialog({
     }
   };
 
-  const handleSave = () => {
-    if (rememberCredentials) {
-      if (!username.trim() || !password) {
-        toast.error('Credenciais incompletas', {
-          description: 'Informe usuário e senha ou desative “Salvar credenciais”.',
-        });
-        return;
-      }
-      onSaveCredentials({ username: username.trim(), password });
-    } else {
-      onSaveCredentials(undefined);
-    }
-
-    onOpenChange(false);
-    toast.success('Configurações salvas');
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Configurações</DialogTitle>
           <DialogDescription>
-            Credenciais e destinatários para envio do BG via WhatsApp.
+            Destinatários que receberão o BG via WhatsApp.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          {/* Credenciais */}
-          <div className="rounded-lg border border-border/60 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-0.5">
-                <p className="text-sm font-medium text-foreground">Credenciais</p>
-                <p className="text-xs text-muted-foreground">
-                  Use para o sistema autenticar e verificar automaticamente.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="remember-credentials"
-                  checked={rememberCredentials}
-                  onCheckedChange={setRememberCredentials}
-                />
-                <Label htmlFor="remember-credentials" className="text-xs text-muted-foreground cursor-pointer">
-                  Salvar
-                </Label>
-              </div>
-            </div>
-
-            <div className="grid gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="bg-username">Usuário</Label>
-                <Input
-                  id="bg-username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  autoComplete="username"
-                  placeholder="Seu usuário do site"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="bg-password">Senha</Label>
-                <Input
-                  id="bg-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  placeholder="Sua senha"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* WhatsApp recipients */}
           <div className="rounded-lg border border-border/60 p-4 space-y-3">
             <div>
               <p className="text-sm font-medium text-foreground">Destinatários WhatsApp</p>
               <p className="text-xs text-muted-foreground">
-                Receberão o PDF do BG automaticamente quando publicado. Formato: DDI + DDD + número (ex.: 5591999999999).
+                Receberão o PDF do BG automaticamente. Formato: DDI + DDD + número (ex.: 5591999999999).
               </p>
             </div>
 
-            <div className="grid gap-2">
-              <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                <Input
-                  placeholder="Nome"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  maxLength={100}
-                />
-                <Input
-                  placeholder="5591999999999"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  inputMode="numeric"
-                  maxLength={20}
-                />
-                <Button onClick={handleAdd} disabled={adding} size="sm">
-                  {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                </Button>
-              </div>
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+              <Input
+                placeholder="Nome"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                maxLength={100}
+              />
+              <Input
+                placeholder="5591999999999"
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                inputMode="numeric"
+                maxLength={20}
+              />
+              <Button onClick={handleAdd} disabled={adding} size="sm">
+                {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              </Button>
             </div>
 
             <div className="space-y-2">
@@ -294,9 +213,9 @@ export function SettingsDialog({
           </div>
         </div>
 
-        <DialogFooter className="flex-col sm:flex-row gap-2">
-          <Button onClick={handleSave} className="w-full sm:w-auto">
-            Salvar
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} className="w-full sm:w-auto">
+            Fechar
           </Button>
         </DialogFooter>
       </DialogContent>
