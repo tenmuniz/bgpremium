@@ -403,12 +403,37 @@ Deno.serve(async (req) => {
       sent_count: sentCount,
     });
 
+    // Best-effort: send PDF via WhatsApp to registered recipients
+    let whatsappResult: unknown = null;
+    try {
+      const waRes = await fetch(
+        `${Deno.env.get("SUPABASE_URL")}/functions/v1/send-bg-whatsapp`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          },
+          body: JSON.stringify({
+            bgUrl: bgData.todayBG.link,
+            bgTitle: bgData.todayBG.title,
+            bgDate: todayStr,
+          }),
+        },
+      );
+      whatsappResult = await waRes.json().catch(() => ({ status: waRes.status }));
+    } catch (e) {
+      whatsappResult = { error: e instanceof Error ? e.message : "erro whatsapp" };
+      console.error("send-bg-whatsapp call failed:", whatsappResult);
+    }
+
     return new Response(
       JSON.stringify({
         success: true,
         sent: sentCount,
         expired: expiredIds.length,
         bg: bgData.todayBG.title,
+        whatsapp: whatsappResult,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
