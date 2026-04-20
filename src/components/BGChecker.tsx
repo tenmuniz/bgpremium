@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -35,6 +35,7 @@ export function BGChecker() {
   const [includeAdit, setIncludeAdit] = useState(true);
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
+  const [sendingWhatsAppLink, setSendingWhatsAppLink] = useState<string | null>(null);
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
   const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
@@ -268,6 +269,35 @@ export function BGChecker() {
     }
   };
 
+  const handleSendWhatsApp = async (item: BGItem) => {
+    setSendingWhatsAppLink(item.link);
+    try {
+      const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
+        body: {
+          bgUrl: item.link,
+          bgTitle: item.title,
+          bgDate: item.date,
+        },
+      });
+      if (error) throw error;
+      const r = data as { success?: boolean; sent?: number; failed?: number; total?: number; skipped?: boolean; reason?: string; error?: string };
+      if (r.error) throw new Error(r.error);
+      if (r.skipped) {
+        toast.info('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
+      } else {
+        toast.success(`Enviado para ${r.sent}/${r.total} destinatário(s)`, {
+          description: r.failed ? `${r.failed} falharam — verifique os números.` : undefined,
+        });
+      }
+    } catch (e) {
+      toast.error('Falha ao enviar via WhatsApp', {
+        description: e instanceof Error ? e.message : 'Erro desconhecido',
+      });
+    } finally {
+      setSendingWhatsAppLink(null);
+    }
+  };
+
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
       {/* Header com data + sino de notificação */}
@@ -484,7 +514,7 @@ export function BGChecker() {
                               </p>
                             </div>
 
-                            <div className="shrink-0">
+                            <div className="shrink-0 flex flex-col gap-2">
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -498,6 +528,20 @@ export function BGChecker() {
                                   <Download className="w-4 h-4 mr-2" />
                                 )}
                                 Baixar PDF
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleSendWhatsApp(item)}
+                                disabled={sendingWhatsAppLink === item.link}
+                                className="h-9"
+                              >
+                                {sendingWhatsAppLink === item.link ? (
+                                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                  <MessageCircle className="w-4 h-4 mr-2" />
+                                )}
+                                WhatsApp
                               </Button>
                             </div>
                           </div>

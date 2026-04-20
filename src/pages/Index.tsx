@@ -1,12 +1,26 @@
+import { useState } from 'react';
+import { Settings } from 'lucide-react';
 import { BGChecker } from '@/components/BGChecker';
+import { SettingsDialog } from '@/components/SettingsDialog';
 import bgBadge from '@/assets/bg-badge-hero-transparent.png';
 import { BGBadgeImage } from '@/components/BGBadgeImage';
 
 const Index = () => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Header */}
-      <header className="pt-8 pb-4 px-4">
+      <header className="pt-8 pb-4 px-4 relative">
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className="absolute right-4 top-8 p-2 rounded-full hover:bg-muted/50 transition-colors"
+          title="Configurações"
+          aria-label="Abrir configurações"
+        >
+          <Settings className="w-5 h-5 text-muted-foreground" />
+        </button>
+
         <div className="max-w-md mx-auto text-center space-y-3">
           <div className="flex items-center justify-center gap-3">
             <BGBadgeImage
@@ -45,6 +59,12 @@ const Index = () => {
           </p>
         </div>
       </footer>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onSaveCredentials={() => { /* credentials handled elsewhere if needed */ }}
+      />
     </div>
   );
 };
