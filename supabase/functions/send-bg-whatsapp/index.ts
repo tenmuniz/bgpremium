@@ -77,10 +77,10 @@ Deno.serve(async (req) => {
     const pdfBuf = await dlRes.arrayBuffer();
     const pdfBase64 = await blobToBase64(pdfBuf);
 
-    // 2. Active recipients
+    // 2. Active recipients (contacts + groups)
     const { data: recipients, error: recErr } = await supabase
       .from("whatsapp_recipients")
-      .select("id, name, phone, active")
+      .select("id, name, phone, active, kind")
       .eq("active", true);
     if (recErr) throw recErr;
 
