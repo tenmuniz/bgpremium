@@ -16,6 +16,56 @@ const json = (data: unknown, status = 200) =>
 const sanitizePhone = (raw: string) => raw.replace(/\D+/g, "");
 const validPhone = (p: string) => /^\d{10,15}$/.test(p);
 
+// JID grupo: <digitos>-<digitos>@g.us  OU  <digitos>@g.us (formato novo)
+const isGroupJid = (s: string) => /^\d+(-\d+)?@g\.us$/.test(s);
+
+// Extrai código de convite a partir de link ou string solta
+const extractInviteCode = (raw: string): string | null => {
+  const s = raw.trim();
+  // URL completa
+  const m = s.match(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9_-]{15,})/i);
+  if (m) return m[1];
+  // Código solto
+  if (/^[A-Za-z0-9_-]{15,}$/.test(s)) return s;
+  return null;
+};
+
+// Resolve invite code -> group JID via uazapi
+const resolveInviteToJid = async (
+  inviteCode: string,
+  serverUrl: string,
+  token: string,
+): Promise<string> => {
+  const base = serverUrl.replace(/\/$/, "");
+  // Endpoint uazapi: /group/inviteInfo (POST com { invitecode })
+  const res = await fetch(`${base}/group/inviteInfo`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      token,
+    },
+    body: JSON.stringify({ invitecode: inviteCode }),
+  });
+
+  if (!res.ok) {
+    const t = await res.text().catch(() => "");
+    throw new Error(`Falha ao consultar grupo (${res.status}): ${t || "sem detalhes"}`);
+  }
+
+  const data = await res.json().catch(() => ({} as Record<string, unknown>));
+  // A API costuma retornar { id: "...@g.us", ... } ou { groupJid: "..." }
+  const jid =
+    (data as Record<string, unknown>).id ??
+    (data as Record<string, unknown>).groupJid ??
+    (data as Record<string, unknown>).jid ??
+    ((data as Record<string, unknown>).group as Record<string, unknown> | undefined)?.id;
+
+  if (typeof jid !== "string" || !isGroupJid(jid)) {
+    throw new Error(`Resposta inesperada da API ao resolver link: ${JSON.stringify(data).slice(0, 200)}`);
+  }
+  return jid;
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -26,11 +76,14 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
 
+  const wapiUrl = Deno.env.get("WHATSAPI_SERVER_URL") ?? "";
+  const wapiToken = Deno.env.get("WHATSAPI_INSTANCE_TOKEN") ?? "";
+
   try {
     if (req.method === "GET") {
       const { data, error } = await supabase
         .from("whatsapp_recipients")
-        .select("id, name, phone, active, created_at")
+        .select("id, name, phone, active, kind, created_at")
         .order("created_at", { ascending: true });
       if (error) throw error;
       return json({ recipients: data ?? [] });
@@ -41,13 +94,44 @@ Deno.serve(async (req) => {
 
     if (action === "create") {
       const name = String(body.name ?? "").trim();
-      const phone = sanitizePhone(String(body.phone ?? ""));
+      const kind = body.kind === "group" ? "group" : "contact";
+      const rawTarget = String(body.phone ?? "").trim();
+
       if (!name || name.length > 100) return json({ error: "Nome inválido" }, 400);
-      if (!validPhone(phone)) return json({ error: "Telefone inválido (use DDI+DDD+número, somente dígitos, 10–15 caracteres)" }, 400);
+
+      let storedPhone = "";
+
+      if (kind === "contact") {
+        storedPhone = sanitizePhone(rawTarget);
+        if (!validPhone(storedPhone)) {
+          return json({ error: "Telefone inválido (use DDI+DDD+número, somente dígitos, 10–15)" }, 400);
+        }
+      } else {
+        // grupo: aceita JID direto OU link de convite
+        if (isGroupJid(rawTarget)) {
+          storedPhone = rawTarget;
+        } else {
+          const code = extractInviteCode(rawTarget);
+          if (!code) {
+            return json({
+              error: "Link/código de grupo inválido. Cole o link no formato https://chat.whatsapp.com/XXXXXXX",
+            }, 400);
+          }
+          if (!wapiUrl || !wapiToken) {
+            return json({ error: "Integração WhatsApp não configurada (servidor/token)" }, 500);
+          }
+          try {
+            storedPhone = await resolveInviteToJid(code, wapiUrl, wapiToken);
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : "Erro ao resolver link do grupo";
+            return json({ error: msg }, 502);
+          }
+        }
+      }
 
       const { data, error } = await supabase
         .from("whatsapp_recipients")
-        .insert({ name, phone, active: true })
+        .insert({ name, phone: storedPhone, active: true, kind })
         .select()
         .single();
       if (error) throw error;
@@ -62,11 +146,6 @@ Deno.serve(async (req) => {
         const n = body.name.trim();
         if (!n || n.length > 100) return json({ error: "Nome inválido" }, 400);
         patch.name = n;
-      }
-      if (typeof body.phone === "string") {
-        const p = sanitizePhone(body.phone);
-        if (!validPhone(p)) return json({ error: "Telefone inválido" }, 400);
-        patch.phone = p;
       }
       if (typeof body.active === "boolean") patch.active = body.active;
 
