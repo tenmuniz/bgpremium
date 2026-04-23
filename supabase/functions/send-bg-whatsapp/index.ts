@@ -25,6 +25,9 @@ const getEvolutionError = async (res: Response): Promise<string> => {
   }
 };
 
+const isInvalidGroupMembership = (message?: string) =>
+  Boolean(message?.toLowerCase().includes("not participating in that group"));
+
 const blobToBase64 = (buf: ArrayBuffer): string => {
   const bytes = new Uint8Array(buf);
   let binary = "";
@@ -149,12 +152,14 @@ Deno.serve(async (req) => {
 
     let sent = 0;
     let failed = 0;
+    let skippedInvalid = 0;
     const results: Array<{ phone: string; title: string; success: boolean; error?: string }> = [];
 
     const total = prepared.length;
 
     // 3. Para cada destinatário, envia todos os arquivos em sequência
     for (const r of recipients) {
+      let stopRecipient = false;
       for (let idx = 0; idx < prepared.length; idx++) {
         const file = prepared[idx];
         const caption = total > 1
@@ -186,7 +191,13 @@ Deno.serve(async (req) => {
             errMsg = await getEvolutionError(res);
           }
 
-          if (ok) sent++; else failed++;
+          const invalidGroup = !ok && r.kind === "group" && isInvalidGroupMembership(errMsg);
+          if (ok) sent++;
+          else if (invalidGroup) {
+            skippedInvalid++;
+            stopRecipient = true;
+            await supabase.from("whatsapp_recipients").update({ active: false }).eq("id", r.id);
+          } else failed++;
           results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
 
           await supabase.from("whatsapp_send_log").insert({
@@ -212,21 +223,26 @@ Deno.serve(async (req) => {
         }
 
         // Anti-rate-limit entre envios consecutivos pro mesmo destinatário
+        if (stopRecipient) break;
         if (idx < prepared.length - 1) await sleep(800);
       }
     }
 
     const success = sent > 0;
+    const onlyInvalidRecipients = sent === 0 && failed === 0 && skippedInvalid > 0;
 
     return json({
       success,
       sent,
       failed,
+      skippedInvalid,
+      skipped: onlyInvalidRecipients,
+      reason: onlyInvalidRecipients ? "Destinatários ativos inválidos foram desativados" : undefined,
       files: prepared.length,
       recipients: recipients.length,
       total: prepared.length * recipients.length,
       results,
-    }, success ? 200 : 502);
+    }, success || onlyInvalidRecipients ? 200 : 502);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("send-bg-whatsapp error:", msg);
