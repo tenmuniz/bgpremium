@@ -14,6 +14,17 @@ const json = (data: unknown, status = 200) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const getEvolutionError = async (res: Response): Promise<string> => {
+  const text = await res.text().catch(() => "");
+  if (!text) return `HTTP ${res.status}`;
+  try {
+    const data = JSON.parse(text);
+    return data?.message ?? data?.error ?? text;
+  } catch {
+    return text;
+  }
+};
+
 const blobToBase64 = (buf: ArrayBuffer): string => {
   const bytes = new Uint8Array(buf);
   let binary = "";
@@ -49,6 +60,7 @@ Deno.serve(async (req) => {
 
   const wapiUrl = (Deno.env.get("WHATSAPI_SERVER_URL") ?? "").replace(/\/$/, "");
   const wapiToken = Deno.env.get("WHATSAPI_INSTANCE_TOKEN") ?? "";
+  const instanceName = Deno.env.get("WHATSAPI_INSTANCE_NAME") ?? "20cipm";
 
   if (!wapiUrl || !wapiToken) {
     return json({ error: "WHATSAPI_SERVER_URL ou WHATSAPI_INSTANCE_TOKEN não configurados" }, 500);
@@ -150,26 +162,26 @@ Deno.serve(async (req) => {
           : `📋 Novo BG: ${file.title} – ${bgDate}`;
 
         try {
-          const res = await fetch(`${wapiUrl}/send/media`, {
+          const res = await fetch(`${wapiUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              token: wapiToken,
+              apikey: wapiToken,
             },
             body: JSON.stringify({
               number: r.phone,
-              type: "document",
-              file: file.base64,
-              docName: file.docName,
+              mediatype: "document",
               mimetype: "application/pdf",
-              text: caption,
+              caption,
+              media: file.base64,
+              fileName: file.docName,
             }),
           });
 
           const ok = res.ok;
           let errMsg: string | undefined;
           if (!ok) {
-            errMsg = (await res.text().catch(() => "")) || `HTTP ${res.status}`;
+            errMsg = await getEvolutionError(res);
           }
 
           if (ok) sent++; else failed++;
