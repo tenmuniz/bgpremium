@@ -284,10 +284,10 @@ Deno.serve(async (req) => {
     const day = brasilia.getDay();
     const hour = brasilia.getHours();
 
-    // Only run on weekdays after 7h, so the BG is sent soon after publication.
-    if (day === 0 || day === 6 || hour < 7) {
+    // Only run on weekdays after 20h.
+    if (day === 0 || day === 6 || hour < 20) {
       return new Response(
-        JSON.stringify({ skipped: true, reason: "Fora do horário (dias úteis >= 7h)" }),
+        JSON.stringify({ skipped: true, reason: "Fora do horário (dias úteis >= 20h)" }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
