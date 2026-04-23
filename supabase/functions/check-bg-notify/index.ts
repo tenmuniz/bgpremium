@@ -339,22 +339,6 @@ Deno.serve(async (req) => {
       );
     }
 
-    // BG found! Send push notifications to all subscribers
-    const { data: vapidRow } = await supabase
-      .from("vapid_keys")
-      .select("public_key, private_key")
-      .eq("id", 1)
-      .single();
-
-    if (!vapidRow) {
-      return new Response(
-        JSON.stringify({ error: "VAPID keys não configuradas" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
-
     const { data: subscriptions } = await supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth");
@@ -368,17 +352,31 @@ Deno.serve(async (req) => {
     let sentCount = 0;
     const expiredIds: string[] = [];
 
-    for (const sub of subscriptions ?? []) {
-      const ok = await sendPush(
-        sub,
-        payload,
-        vapidRow.public_key,
-        vapidPrivateKeyJwk
-      );
-      if (ok) {
-        sentCount++;
+    if ((subscriptions?.length ?? 0) > 0) {
+      const { data: vapidRow } = await supabase
+        .from("vapid_keys")
+        .select("public_key, private_key")
+        .eq("id", 1)
+        .maybeSingle();
+
+      if (!vapidRow) {
+        console.error("VAPID keys não configuradas; seguindo apenas com WhatsApp");
       } else {
-        expiredIds.push(sub.id);
+        const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
+
+        for (const sub of subscriptions ?? []) {
+          const ok = await sendPush(
+            sub,
+            payload,
+            vapidRow.public_key,
+            vapidPrivateKeyJwk
+          );
+          if (ok) {
+            sentCount++;
+          } else {
+            expiredIds.push(sub.id);
+          }
+        }
       }
     }
 
