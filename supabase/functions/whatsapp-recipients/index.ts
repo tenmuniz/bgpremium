@@ -30,21 +30,35 @@ const extractInviteCode = (raw: string): string | null => {
   return null;
 };
 
-// Resolve invite code -> group JID via uazapi
+const pickGroupJid = (value: unknown): string | null => {
+  if (typeof value === "string") return isGroupJid(value) ? value : null;
+  if (!value || typeof value !== "object") return null;
+  const obj = value as Record<string, unknown>;
+  for (const key of ["JID", "jid", "id", "groupJid", "remoteJid"]) {
+    const found = pickGroupJid(obj[key]);
+    if (found) return found;
+  }
+  for (const nested of Object.values(obj)) {
+    const found = pickGroupJid(nested);
+    if (found) return found;
+  }
+  return null;
+};
+
+// Resolve invite code -> group JID via Evolution Go
 const resolveInviteToJid = async (
   inviteCode: string,
   serverUrl: string,
   token: string,
+  instanceName: string,
 ): Promise<string> => {
   const base = serverUrl.replace(/\/$/, "");
-  // Endpoint uazapi: /group/inviteInfo (POST com { invitecode })
-  const res = await fetch(`${base}/group/inviteInfo`, {
+  const res = await fetch(`${base}/group/inviteInfo/${encodeURIComponent(instanceName)}?inviteCode=${encodeURIComponent(inviteCode)}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      token,
+      apikey: token,
     },
-    body: JSON.stringify({ invitecode: inviteCode }),
   });
 
   if (!res.ok) {
@@ -53,19 +67,9 @@ const resolveInviteToJid = async (
   }
 
   const data = await res.json().catch(() => ({} as Record<string, unknown>));
-  const d = data as Record<string, unknown>;
-  const group = (d.group ?? {}) as Record<string, unknown>;
-  // uazapi pode retornar { group: { JID: "...@g.us" } } ou { id }, { groupJid }, { jid }
-  const jid =
-    group.JID ??
-    group.jid ??
-    group.id ??
-    d.JID ??
-    d.id ??
-    d.groupJid ??
-    d.jid;
+  const jid = pickGroupJid(data);
 
-  if (typeof jid !== "string" || !isGroupJid(jid)) {
+  if (!jid) {
     throw new Error(`Resposta inesperada da API ao resolver link: ${JSON.stringify(data).slice(0, 200)}`);
   }
   return jid;
@@ -83,6 +87,7 @@ Deno.serve(async (req) => {
 
   const wapiUrl = Deno.env.get("WHATSAPI_SERVER_URL") ?? "";
   const wapiToken = Deno.env.get("WHATSAPI_INSTANCE_TOKEN") ?? "";
+  const instanceName = Deno.env.get("WHATSAPI_INSTANCE_NAME") ?? "20cipm";
 
   try {
     if (req.method === "GET") {
@@ -126,7 +131,7 @@ Deno.serve(async (req) => {
             return json({ error: "Integração WhatsApp não configurada (servidor/token)" }, 500);
           }
           try {
-            storedPhone = await resolveInviteToJid(code, wapiUrl, wapiToken);
+            storedPhone = await resolveInviteToJid(code, wapiUrl, wapiToken, instanceName);
           } catch (e) {
             const msg = e instanceof Error ? e.message : "Erro ao resolver link do grupo";
             return json({ error: msg }, 502);
