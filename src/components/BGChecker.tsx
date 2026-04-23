@@ -284,7 +284,7 @@ export function BGChecker() {
       const r = data as { success?: boolean; sent?: number; failed?: number; total?: number; skipped?: boolean; reason?: string; error?: string };
       if (r.error) throw new Error(r.error);
       if (r.skipped) {
-        toast.info('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
+        toast.warning('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
       } else {
         toast.success(`Enviado para ${r.sent}/${r.total} destinatário(s)`, {
           description: r.failed ? `${r.failed} falharam — verifique os números.` : undefined,
@@ -325,7 +325,7 @@ export function BGChecker() {
       };
       if (r.error) throw new Error(r.error);
       if (r.skipped) {
-        toast.info('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
+        toast.warning('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
       } else {
         toast.success(
           `Enviados ${r.sent} envio(s) — ${r.files} arquivo(s) × ${r.recipients} destinatário(s)`,
