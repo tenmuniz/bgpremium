@@ -162,19 +162,21 @@ Deno.serve(async (req) => {
           : `📋 Novo BG: ${file.title} – ${bgDate}`;
 
         try {
-          const res = await fetch(`${wapiUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`, {
+          const res = await fetch(`${wapiUrl}/send/media`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               apikey: wapiToken,
+              token: wapiToken,
             },
             body: JSON.stringify({
               number: r.phone,
-              mediatype: "document",
+              type: "document",
               mimetype: "application/pdf",
               caption,
-              media: file.base64,
-              fileName: file.docName,
+              url: file.base64,
+              filename: file.docName,
+              instance: instanceName,
             }),
           });
 
