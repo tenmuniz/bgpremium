@@ -339,32 +339,9 @@ Deno.serve(async (req) => {
       );
     }
 
-    // BG found! Send push notifications to all subscribers
-    const { data: vapidRow } = await supabase
-      .from("vapid_keys")
-      .select("public_key, private_key")
-      .eq("id", 1)
-      .single();
-
-    if (!vapidRow) {
-      return new Response(
-        JSON.stringify({ error: "VAPID keys não configuradas" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
-
     const { data: subscriptions } = await supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth");
-
-    if (!subscriptions?.length) {
-      return new Response(
-        JSON.stringify({ skipped: true, reason: "Sem assinantes para notificar" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
 
     const payload = JSON.stringify({
       title: "📋 Novo BG Publicado!",
@@ -375,17 +352,31 @@ Deno.serve(async (req) => {
     let sentCount = 0;
     const expiredIds: string[] = [];
 
-    for (const sub of subscriptions) {
-      const ok = await sendPush(
-        sub,
-        payload,
-        vapidRow.public_key,
-        vapidPrivateKeyJwk
-      );
-      if (ok) {
-        sentCount++;
+    if ((subscriptions?.length ?? 0) > 0) {
+      const { data: vapidRow } = await supabase
+        .from("vapid_keys")
+        .select("public_key, private_key")
+        .eq("id", 1)
+        .maybeSingle();
+
+      if (!vapidRow) {
+        console.error("VAPID keys não configuradas; seguindo apenas com WhatsApp");
       } else {
-        expiredIds.push(sub.id);
+        const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
+
+        for (const sub of subscriptions ?? []) {
+          const ok = await sendPush(
+            sub,
+            payload,
+            vapidRow.public_key,
+            vapidPrivateKeyJwk
+          );
+          if (ok) {
+            sentCount++;
+          } else {
+            expiredIds.push(sub.id);
+          }
+        }
       }
     }
 
@@ -396,12 +387,6 @@ Deno.serve(async (req) => {
         .delete()
         .in("id", expiredIds);
     }
-
-    // Log notification
-    await supabase.from("notification_log").insert({
-      bg_date: todayStr,
-      sent_count: sentCount,
-    });
 
     // Best-effort: send PDF via WhatsApp to registered recipients
     // Envia BG + todos os aditamentos do dia
@@ -420,7 +405,7 @@ Deno.serve(async (req) => {
           isAdit: false,
         }];
 
-    let whatsappResult: unknown = null;
+    let whatsappResult: Record<string, unknown> | null = null;
     try {
       const waRes = await fetch(
         `${Deno.env.get("SUPABASE_URL")}/functions/v1/send-bg-whatsapp`,
@@ -436,21 +421,45 @@ Deno.serve(async (req) => {
           }),
         },
       );
-      whatsappResult = await waRes.json().catch(() => ({ status: waRes.status }));
+      const waBody = await waRes.json().catch(() => ({}));
+      whatsappResult = {
+        status: waRes.status,
+        ...(waBody && typeof waBody === "object" ? waBody as Record<string, unknown> : {}),
+      };
     } catch (e) {
       whatsappResult = { error: e instanceof Error ? e.message : "erro whatsapp" };
       console.error("send-bg-whatsapp call failed:", whatsappResult);
     }
 
+    const whatsappSent = typeof whatsappResult?.sent === "number" ? whatsappResult.sent : 0;
+    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0;
+
+    if (anyDeliverySucceeded) {
+      await supabase.from("notification_log").insert({
+        bg_date: todayStr,
+        sent_count: sentCount + whatsappSent,
+      });
+    } else {
+      console.error("Nenhum canal conseguiu entregar a notificação", {
+        bgDate: todayStr,
+        pushSent: sentCount,
+        whatsappResult,
+      });
+    }
+
     return new Response(
       JSON.stringify({
-        success: true,
+        success: anyDeliverySucceeded,
         sent: sentCount,
         expired: expiredIds.length,
         bg: bgData.todayBG.title,
         whatsapp: whatsappResult,
+        logged: anyDeliverySucceeded,
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      {
+        status: anyDeliverySucceeded ? 200 : 502,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
