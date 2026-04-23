@@ -167,7 +167,6 @@ Deno.serve(async (req) => {
             headers: {
               "Content-Type": "application/json",
               apikey: wapiToken,
-              token: wapiToken,
             },
             body: JSON.stringify({
               number: r.phone,
