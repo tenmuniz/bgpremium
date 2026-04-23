@@ -202,15 +202,17 @@ Deno.serve(async (req) => {
       }
     }
 
+    const success = sent > 0;
+
     return json({
-      success: true,
+      success,
       sent,
       failed,
       files: prepared.length,
       recipients: recipients.length,
       total: prepared.length * recipients.length,
       results,
-    });
+    }, success ? 200 : 502);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("send-bg-whatsapp error:", msg);
