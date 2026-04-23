@@ -196,7 +196,6 @@ Deno.serve(async (req) => {
           else if (invalidGroup) {
             skippedInvalid++;
             stopRecipient = true;
-            await supabase.from("whatsapp_recipients").update({ active: false }).eq("id", r.id);
           } else failed++;
           results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
 
@@ -237,7 +236,7 @@ Deno.serve(async (req) => {
       failed,
       skippedInvalid,
       skipped: onlyInvalidRecipients,
-      reason: onlyInvalidRecipients ? "Destinatários ativos inválidos foram desativados" : undefined,
+      reason: onlyInvalidRecipients ? "Grupo inválido: a instância não participa desse grupo. O destinatário não foi desmarcado." : undefined,
       files: prepared.length,
       recipients: recipients.length,
       total: prepared.length * recipients.length,
