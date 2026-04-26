@@ -171,16 +171,14 @@ Deno.serve(async (req) => {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              apikey: wapiToken,
               token: wapiToken,
             },
             body: JSON.stringify({
               number: r.phone,
               type: "document",
-              mimetype: "application/pdf",
-              caption,
-              url: file.base64,
-              filename: file.docName,
+              file: file.base64,
+              docName: file.docName,
+              text: caption,
               instance: instanceName,
             }),
           });
