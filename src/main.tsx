@@ -1,13 +1,44 @@
 import { createRoot } from "react-dom/client";
+import { registerSW } from "virtual:pwa-register";
 import App from "./App.tsx";
 import "./index.css";
 
-// SW is registered via injectManifest strategy; vite-plugin-pwa handles it.
-// We manually register to ensure push events work.
+const isInIframe = (() => {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+
+const hostname = window.location.hostname;
+const isPreviewHost =
+  hostname.includes("id-preview--") || hostname.includes("lovableproject.com");
+
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker
-    .register("/sw.js", { scope: "/" })
-    .catch((err) => console.warn("SW registration failed:", err));
+  if (isInIframe || isPreviewHost) {
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      registrations.forEach((registration) => registration.unregister());
+    });
+  } else {
+    const updateSW = registerSW({
+      immediate: true,
+      onRegistered: (registration) => {
+        registration?.update().catch(() => undefined);
+
+        window.setInterval(() => {
+          registration?.update().catch(() => undefined);
+        }, 60 * 1000);
+      },
+      onNeedRefresh: () => {
+        updateSW(true);
+      },
+    });
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      window.location.reload();
+    });
+  }
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
