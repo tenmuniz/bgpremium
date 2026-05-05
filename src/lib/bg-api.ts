@@ -42,20 +42,37 @@ const MONTH_SLUGS = [
 
 /**
  * Monta a URL da categoria do mês no site da PMPA.
- * Padrão observado (2026): 2154-janeiro, 2155-fevereiro, ...
- * Para manter a UX simples, inferimos o ID como base + índice do mês.
+ * Os IDs do Joomla NÃO são sequenciais — a PMPA cria categorias com saltos.
+ * Mantemos um mapa explícito por (ano, mês) para os meses já conhecidos.
  */
+const CATEGORY_IDS: Record<number, Partial<Record<number, number>>> = {
+  2026: {
+    0: 2154,  // janeiro
+    1: 2155,  // fevereiro
+    2: 2156,  // março
+    3: 2157,  // abril
+    4: 2167,  // maio (PMPA pulou IDs)
+  },
+};
+
 export function getCategoryUrlForMonth(year: number, monthIndex0: number): string {
   const safeMonth = Math.min(11, Math.max(0, monthIndex0));
   const slug = MONTH_SLUGS[safeMonth];
 
-  // Base conhecida para 2026 (Jan = 2154). Caso mude no futuro, ainda dá pra ajustar aqui.
-  const baseIdByYear: Record<number, number> = {
-    2026: 2154,
-  };
-  const baseId = baseIdByYear[year] ?? 2154;
+  const known = CATEGORY_IDS[year]?.[safeMonth];
+  // Fallback: se mês desconhecido, estima a partir do último ID conhecido daquele ano
+  const yearMap = CATEGORY_IDS[year] ?? {};
+  const knownMonths = Object.keys(yearMap).map(Number).sort((a, b) => a - b);
+  let categoryId = known;
+  if (!categoryId) {
+    if (knownMonths.length > 0) {
+      const lastKnown = knownMonths[knownMonths.length - 1];
+      categoryId = (yearMap[lastKnown] as number) + (safeMonth - lastKnown);
+    } else {
+      categoryId = 2154 + safeMonth;
+    }
+  }
 
-  const categoryId = baseId + safeMonth;
   return `https://www.pm.pa.gov.br/bg-e-adit/category/${categoryId}-${slug}.html`;
 }
 
