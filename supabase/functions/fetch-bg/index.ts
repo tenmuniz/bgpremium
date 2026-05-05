@@ -35,23 +35,33 @@ const getDefaultCredentials = (): BGCredentials | null => {
   return { username: username.trim(), password };
 };
 
-// Mapa de meses em português
+// Mapa de meses em português (aceita 3 ou 4+ letras: MAI/MAIO, ABR/ABRIL, etc.)
 const MONTHS_PT: Record<string, number> = {
-  'JAN': 0, 'FEV': 1, 'MAR': 2, 'ABR': 3, 'MAI': 4, 'JUN': 5,
-  'JUL': 6, 'AGO': 7, 'SET': 8, 'OUT': 9, 'NOV': 10, 'DEZ': 11
+  'JAN': 0, 'JANEIRO': 0,
+  'FEV': 1, 'FEVEREIRO': 1,
+  'MAR': 2, 'MARCO': 2, 'MARÇO': 2,
+  'ABR': 3, 'ABRIL': 3,
+  'MAI': 4, 'MAIO': 4,
+  'JUN': 5, 'JUNHO': 5,
+  'JUL': 6, 'JULHO': 6,
+  'AGO': 7, 'AGOSTO': 7,
+  'SET': 8, 'SETEMBRO': 8,
+  'OUT': 9, 'OUTUBRO': 9,
+  'NOV': 10, 'NOVEMBRO': 10,
+  'DEZ': 11, 'DEZEMBRO': 11,
 };
 
 function parseDate(dateStr: string): Date | null {
-  // Formato esperado: "20 JAN 2026"
-  const match = dateStr.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/i);
+  // Formato esperado: "20 JAN 2026" ou "4 MAIO 2026"
+  const match = dateStr.match(/(\d{1,2})\s+([A-ZÇ]{3,9})\s+(\d{4})/i);
   if (!match) return null;
-  
+
   const day = parseInt(match[1], 10);
   const month = MONTHS_PT[match[2].toUpperCase()];
   const year = parseInt(match[3], 10);
-  
+
   if (month === undefined) return null;
-  
+
   return new Date(year, month, day);
 }
 
