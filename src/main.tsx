@@ -23,7 +23,7 @@ if ("serviceWorker" in navigator) {
   } else {
     const updateSW = registerSW({
       immediate: true,
-      onRegisteredSW: (_swUrl, registration) => {
+      onRegistered: (registration) => {
         registration?.update().catch(() => undefined);
 
         window.setInterval(() => {
