@@ -251,10 +251,22 @@ const MONTHS_FMT = [
   "JUL", "AGO", "SET", "OUT", "NOV", "DEZ",
 ];
 
+const CATEGORY_IDS: Record<number, Partial<Record<number, number>>> = {
+  2026: { 0: 2154, 1: 2155, 2: 2156, 3: 2157, 4: 2167 },
+};
+
 function getCategoryUrl(year: number, month0: number): string {
-  const baseIdByYear: Record<number, number> = { 2026: 2154 };
-  const baseId = baseIdByYear[year] ?? 2154;
-  const catId = baseId + month0;
+  const yearMap = CATEGORY_IDS[year] ?? {};
+  let catId = yearMap[month0];
+  if (!catId) {
+    const known = Object.keys(yearMap).map(Number).sort((a, b) => a - b);
+    if (known.length > 0) {
+      const last = known[known.length - 1];
+      catId = (yearMap[last] as number) + (month0 - last);
+    } else {
+      catId = 2154 + month0;
+    }
+  }
   return `https://www.pm.pa.gov.br/bg-e-adit/category/${catId}-${MONTH_SLUGS[month0]}.html`;
 }
 
