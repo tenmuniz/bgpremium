@@ -168,14 +168,31 @@ function extractBGItems(html: string, baseUrl: string): BGItem[] {
     const number = numberMatch ? numberMatch[1] : null;
 
     // Extrai data (primeiro pelo título, depois tenta pelo slug do link)
+    // Aceita mês em 3 letras (MAI) ou nome completo (MAIO, ABRIL, etc.)
+    const MONTH_NORMALIZE: Record<string, string> = {
+      JAN: 'JAN', JANEIRO: 'JAN',
+      FEV: 'FEV', FEVEREIRO: 'FEV',
+      MAR: 'MAR', MARCO: 'MAR', 'MARÇO': 'MAR',
+      ABR: 'ABR', ABRIL: 'ABR',
+      MAI: 'MAI', MAIO: 'MAI',
+      JUN: 'JUN', JUNHO: 'JUN',
+      JUL: 'JUL', JULHO: 'JUL',
+      AGO: 'AGO', AGOSTO: 'AGO',
+      SET: 'SET', SETEMBRO: 'SET',
+      OUT: 'OUT', OUTUBRO: 'OUT',
+      NOV: 'NOV', NOVEMBRO: 'NOV',
+      DEZ: 'DEZ', DEZEMBRO: 'DEZ',
+    };
     let dateStr: string | null = null;
-    const dateMatch = title.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/i);
+    const dateMatch = title.match(/(\d{1,2})\s+([A-ZÇ]{3,9})\s+(\d{4})/i);
     if (dateMatch) {
-      dateStr = `${dateMatch[1].padStart(2, '0')} ${dateMatch[2].toUpperCase()} ${dateMatch[3]}`;
-    } else {
-      const slugMatch = rawLink.match(/-de-(\d{1,2})-([a-z]{3})-(\d{4})/i);
+      const monAbbr = MONTH_NORMALIZE[dateMatch[2].toUpperCase()];
+      if (monAbbr) dateStr = `${dateMatch[1].padStart(2, '0')} ${monAbbr} ${dateMatch[3]}`;
+    }
+    if (!dateStr) {
+      const slugMatch = rawLink.match(/-de-(\d{1,2})-([a-z]{3,9})-(\d{4})/i);
       if (slugMatch) {
-        const m = MONTHS_SLUG[slugMatch[2].toLowerCase()];
+        const m = MONTH_NORMALIZE[slugMatch[2].toUpperCase()] ?? MONTHS_SLUG[slugMatch[2].toLowerCase()];
         if (m) dateStr = `${slugMatch[1].padStart(2, '0')} ${m} ${slugMatch[3]}`;
       }
     }
