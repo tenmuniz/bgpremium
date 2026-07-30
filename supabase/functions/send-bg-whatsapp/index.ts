@@ -19,7 +19,14 @@ const getEvolutionError = async (res: Response): Promise<string> => {
   if (!text) return `HTTP ${res.status}`;
   try {
     const data = JSON.parse(text);
-    return data?.message ?? data?.error ?? text;
+    const raw = String(data?.error ?? data?.message ?? text);
+    if (raw.includes("463") || raw.toLowerCase().includes("temporary restriction")) {
+      const until = data?.details?.reachout_timelock?.until;
+      return `WhatsApp bloqueou temporariamente o envio para novas conversas (erro 463)${
+        until ? ` até ${new Date(until).toLocaleString("pt-BR")}` : ""
+      }. Envios para grupos continuam funcionando.`;
+    }
+    return raw;
   } catch {
     return text;
   }
@@ -27,6 +34,7 @@ const getEvolutionError = async (res: Response): Promise<string> => {
 
 const isInvalidGroupMembership = (message?: string) =>
   Boolean(message?.toLowerCase().includes("not participating in that group"));
+
 
 const blobToBase64 = (buf: ArrayBuffer): string => {
   const bytes = new Uint8Array(buf);
