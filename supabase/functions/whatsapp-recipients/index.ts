@@ -102,6 +102,15 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? "");
 
+    if (action === "list" || action === "") {
+      const { data, error } = await supabase
+        .from("whatsapp_recipients")
+        .select("id, name, phone, active, kind, created_at")
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      return json({ recipients: data ?? [] });
+    }
+
     if (action === "create") {
       const name = String(body.name ?? "").trim();
       const kind = body.kind === "group" ? "group" : "contact";
