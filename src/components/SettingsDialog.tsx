@@ -61,13 +61,22 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     setLoadingList(true);
     try {
       const { data, error } = await supabase.functions.invoke('whatsapp-recipients', {
-        method: 'GET',
+        body: { action: 'list' },
       });
       if (error) throw error;
       setRecipients((data as { recipients: Recipient[] })?.recipients ?? []);
-    } catch (e) {
-      toast.error('Erro ao carregar destinatários');
-      console.error(e);
+      } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      const isFetchError =
+        message.includes('Failed to send a request') ||
+        message.includes('FunctionsFetchError') ||
+        message.includes('Edge Function');
+      toast.error('Erro ao carregar destinatários', {
+        description: isFetchError
+          ? 'Não foi possível conectar à Edge Function whatsapp-recipients. Verifique se a função está publicada (supabase functions deploy) e se o CORS está liberado.'
+          : message,
+      });
+      console.error('[whatsapp-recipients:list]', e);
     } finally {
       setLoadingList(false);
     }
@@ -115,10 +124,16 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
       setNewName('');
       setNewTarget('');
       toast.success(tab === 'contact' ? 'Contato adicionado' : 'Grupo adicionado');
-    } catch (e) {
+      } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : 'Erro desconhecido';
+      const isFetchError =
+        message.includes('Failed to send a request') || message.includes('FunctionsFetchError');
       toast.error('Falha ao adicionar', {
-        description: e instanceof Error ? e.message : 'Erro desconhecido',
+        description: isFetchError
+          ? 'Falha ao conectar na Edge Function. Verifique se whatsapp-recipients está deployada.'
+          : message,
       });
+      console.error('[whatsapp-recipients:create]', e);
     } finally {
       setAdding(false);
     }
@@ -132,9 +147,13 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
       });
       if (error) throw error;
       setRecipients((prev) => prev.map((r) => (r.id === id ? { ...r, active } : r)));
-    } catch (e) {
-      toast.error('Falha ao atualizar');
-      console.error(e);
+      } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      const isFetchError = message.includes('Failed to send a request');
+      toast.error('Falha ao atualizar', {
+        description: isFetchError ? 'Erro de conexão com a Edge Function.' : undefined,
+      });
+      console.error('[whatsapp-recipients:update]', e);
     } finally {
       setBusyId(null);
     }
@@ -149,9 +168,13 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
       if (error) throw error;
       setRecipients((prev) => prev.filter((r) => r.id !== id));
       toast.success('Destinatário removido');
-    } catch (e) {
-      toast.error('Falha ao remover');
-      console.error(e);
+      } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      const isFetchError = message.includes('Failed to send a request');
+      toast.error('Falha ao remover', {
+        description: isFetchError ? 'Erro de conexão com a Edge Function.' : undefined,
+      });
+      console.error('[whatsapp-recipients:delete]', e);
     } finally {
       setBusyId(null);
     }

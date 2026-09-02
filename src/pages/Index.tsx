@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Settings } from 'lucide-react';
 import { BGChecker } from '@/components/BGChecker';
+import '@/lib/supabaseEdgePatch';
 import { SettingsDialog } from '@/components/SettingsDialog';
 import bgBadge from '@/assets/bg-badge-hero-transparent.png';
 import { BGBadgeImage } from '@/components/BGBadgeImage';
