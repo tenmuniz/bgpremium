@@ -313,9 +313,19 @@ Deno.serve(async (req) => {
       .eq("bg_date", todayStr)
       .maybeSingle();
 
-    if (logEntry) {
+    // O registro geral também contabiliza push. Só encerrar o fluxo quando
+    // houver confirmação de que ao menos um PDF foi enviado pelo WhatsApp.
+    const { data: whatsappDelivery } = await supabase
+      .from("whatsapp_send_log")
+      .select("id")
+      .eq("bg_date", todayStr)
+      .eq("success", true)
+      .limit(1)
+      .maybeSingle();
+
+    if (logEntry && whatsappDelivery) {
       return new Response(
-        JSON.stringify({ skipped: true, reason: "Já notificado hoje" }),
+        JSON.stringify({ skipped: true, reason: "WhatsApp já enviado hoje" }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -364,7 +374,9 @@ Deno.serve(async (req) => {
     let sentCount = 0;
     const expiredIds: string[] = [];
 
-    if ((subscriptions?.length ?? 0) > 0) {
+    // Não repete push quando ele já foi contabilizado; continua tentando o
+    // WhatsApp até existir uma entrega confirmada no histórico específico.
+    if (!logEntry && (subscriptions?.length ?? 0) > 0) {
       const { data: vapidRow } = await supabase
         .from("vapid_keys")
         .select("public_key, private_key")
@@ -446,7 +458,7 @@ Deno.serve(async (req) => {
     const whatsappSent = typeof whatsappResult?.sent === "number" ? whatsappResult.sent : 0;
     const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0;
 
-    if (anyDeliverySucceeded) {
+    if (anyDeliverySucceeded && !logEntry) {
       await supabase.from("notification_log").insert({
         bg_date: todayStr,
         sent_count: sentCount + whatsappSent,

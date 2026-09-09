@@ -14,6 +14,12 @@ const json = (data: unknown, status = 200) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const fetchWithTimeout = (
+  input: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> => fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+
 const getEvolutionError = async (res: Response): Promise<string> => {
   const text = await res.text().catch(() => "");
   if (!text) return `HTTP ${res.status}`;
@@ -60,6 +66,46 @@ interface PreparedFile {
   base64: string;
 }
 
+const prepareFile = async (
+  item: SendItem,
+  supabaseUrl: string,
+  serviceKey: string,
+): Promise<PreparedFile> => {
+  const dlRes = await fetchWithTimeout(`${supabaseUrl}/functions/v1/download-bg`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${serviceKey}`,
+    },
+    body: JSON.stringify({ url: item.url }),
+  }, 60_000);
+
+  if (!dlRes.ok) {
+    const errTxt = await dlRes.text().catch(() => "");
+    throw new Error(`Falha ao baixar ${item.title}: HTTP ${dlRes.status}${errTxt ? ` - ${errTxt.slice(0, 300)}` : ""}`);
+  }
+
+  const cd = dlRes.headers.get("content-disposition") ?? "";
+  const filenameStar = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const filenameRaw = cd.match(/filename=([^;]+)/i)?.[1]?.replace(/"/g, "").trim();
+  let docName = "BG.pdf";
+  if (filenameStar) {
+    try { docName = decodeURIComponent(filenameStar); } catch { docName = filenameStar; }
+  } else if (filenameRaw) {
+    docName = filenameRaw;
+  } else {
+    docName = `${item.title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.pdf`;
+  }
+
+  const buf = await dlRes.arrayBuffer();
+  return {
+    title: item.title,
+    isAdit: item.isAdit ?? false,
+    docName,
+    base64: blobToBase64(buf),
+  };
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -104,43 +150,20 @@ Deno.serve(async (req) => {
       return json({ error: "Nenhum item para enviar (forneça items[] ou bgUrl)" }, 400);
     }
 
-    // 1. Baixar todos os PDFs uma vez (em sequência para não sobrecarregar)
+    // 1. Baixar os PDFs em paralelo. Em dias com vários aditamentos, o fluxo
+    // sequencial excedia o tempo máximo da função antes do primeiro envio.
+    const downloadResults = await Promise.allSettled(
+      items.map((item) => prepareFile(item, supabaseUrl, serviceKey)),
+    );
     const prepared: PreparedFile[] = [];
-    for (const it of items) {
-      const dlRes = await fetch(`${supabaseUrl}/functions/v1/download-bg`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${serviceKey}`,
-        },
-        body: JSON.stringify({ url: it.url }),
-      });
-
-      if (!dlRes.ok) {
-        const errTxt = await dlRes.text().catch(() => "");
-        console.error(`Falha ao baixar ${it.title}: ${dlRes.status} ${errTxt}`);
-        continue; // pula esse arquivo, segue os outros
+    const downloadErrors: string[] = [];
+    for (const result of downloadResults) {
+      if (result.status === "fulfilled") prepared.push(result.value);
+      else {
+        const message = result.reason instanceof Error ? result.reason.message : "Falha desconhecida no download";
+        downloadErrors.push(message);
+        console.error(message);
       }
-
-      const cd = dlRes.headers.get("content-disposition") ?? "";
-      const filenameStar = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-      const filenameRaw = cd.match(/filename=([^;]+)/i)?.[1]?.replace(/"/g, "").trim();
-      let docName = "BG.pdf";
-      if (filenameStar) {
-        try { docName = decodeURIComponent(filenameStar); } catch { docName = filenameStar; }
-      } else if (filenameRaw) {
-        docName = filenameRaw;
-      } else {
-        docName = `${it.title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.pdf`;
-      }
-
-      const buf = await dlRes.arrayBuffer();
-      prepared.push({
-        title: it.title,
-        isAdit: it.isAdit ?? false,
-        docName,
-        base64: blobToBase64(buf),
-      });
     }
 
     if (prepared.length === 0) {
@@ -175,7 +198,7 @@ Deno.serve(async (req) => {
           : `📋 Novo BG: ${file.title} – ${bgDate}`;
 
         try {
-          const res = await fetch(`${wapiUrl}/send/media`, {
+          const res = await fetchWithTimeout(`${wapiUrl}/send/media`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -189,7 +212,7 @@ Deno.serve(async (req) => {
               text: caption,
               instance: instanceName,
             }),
-          });
+          }, 30_000);
 
           const ok = res.ok;
           let errMsg: string | undefined;
@@ -205,7 +228,7 @@ Deno.serve(async (req) => {
           } else failed++;
           results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
 
-          await supabase.from("whatsapp_send_log").insert({
+          const { error: logError } = await supabase.from("whatsapp_send_log").insert({
             bg_date: bgDate,
             bg_title: file.title,
             recipient_phone: r.phone,
@@ -213,11 +236,12 @@ Deno.serve(async (req) => {
             success: ok,
             error_message: errMsg ?? null,
           });
+          if (logError) console.error("Falha ao registrar envio:", logError.message);
         } catch (e) {
           failed++;
           const errMsg = e instanceof Error ? e.message : "Erro desconhecido";
           results.push({ phone: r.phone, title: file.title, success: false, error: errMsg });
-          await supabase.from("whatsapp_send_log").insert({
+          const { error: logError } = await supabase.from("whatsapp_send_log").insert({
             bg_date: bgDate,
             bg_title: file.title,
             recipient_phone: r.phone,
@@ -225,6 +249,7 @@ Deno.serve(async (req) => {
             success: false,
             error_message: errMsg,
           });
+          if (logError) console.error("Falha ao registrar erro de envio:", logError.message);
         }
 
         // Anti-rate-limit entre envios consecutivos pro mesmo destinatário
@@ -244,6 +269,8 @@ Deno.serve(async (req) => {
       skipped: onlyInvalidRecipients,
       reason: onlyInvalidRecipients ? "Grupo inválido: a instância não participa desse grupo. O destinatário não foi desmarcado." : undefined,
       files: prepared.length,
+      downloadFailed: downloadErrors.length,
+      downloadErrors,
       recipients: recipients.length,
       total: prepared.length * recipients.length,
       results,
