@@ -304,35 +304,37 @@ export function BGChecker() {
     if (matchedItems.length === 0) return;
     setSendingAllWhatsApp(true);
     try {
-      const items = matchedItems.map((i) => ({
-        url: i.link,
-        title: i.title,
-        isAdit: i.isAdit,
-        number: i.number,
-      }));
-      const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
-        body: { items, bgDate: selectedDateStr, force: true },
-      });
-      if (error) throw error;
-      const r = data as {
-        success?: boolean;
-        sent?: number;
-        failed?: number;
-        files?: number;
-        recipients?: number;
-        skipped?: boolean;
-        reason?: string;
-        error?: string;
-      };
-      if (r.error) throw new Error(r.error);
-      if (r.skipped) {
-        toast.warning('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
-      } else {
-        toast.success(
-          `Enviados ${r.sent} envio(s) — ${r.files} arquivo(s) × ${r.recipients} destinatário(s)`,
-          { description: r.failed ? `${r.failed} falharam — verifique o histórico.` : undefined },
-        );
+      let sent = 0;
+      let failed = 0;
+      let recipients = 0;
+
+      // Cada PDF usa uma execução separada para evitar o limite de tempo da função.
+      for (const item of matchedItems) {
+        const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
+          body: {
+            bgUrl: item.link,
+            bgTitle: item.title,
+            bgDate: selectedDateStr,
+            force: true,
+          },
+        });
+        if (error) throw error;
+        const response = data as {
+          sent?: number;
+          failed?: number;
+          recipients?: number;
+          error?: string;
+        };
+        if (response.error) throw new Error(response.error);
+        sent += response.sent ?? 0;
+        failed += response.failed ?? 0;
+        recipients = Math.max(recipients, response.recipients ?? 0);
       }
+
+      toast.success(
+        `Enviados ${sent} envio(s) — ${matchedItems.length} arquivo(s) × ${recipients} destinatário(s)`,
+        { description: failed ? `${failed} falharam — verifique o histórico.` : undefined },
+      );
     } catch (e) {
       toast.error('Falha ao enviar tudo via WhatsApp', {
         description: e instanceof Error ? e.message : 'Erro desconhecido',
