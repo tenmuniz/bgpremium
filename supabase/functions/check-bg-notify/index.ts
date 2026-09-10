@@ -446,20 +446,30 @@ Deno.serve(async (req) => {
     }
 
     const whatsappSent = typeof whatsappResult?.sent === "number" ? whatsappResult.sent : 0;
-    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0;
+    const whatsappComplete = whatsappResult?.complete === true;
+    const whatsappPending = typeof whatsappResult?.pending === "number" ? whatsappResult.pending : null;
+    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0 || whatsappComplete;
 
     if (anyDeliverySucceeded && !logEntry) {
       await supabase.from("notification_log").insert({
         bg_date: todayStr,
         sent_count: sentCount + whatsappSent,
       });
-    } else {
+    } else if (!anyDeliverySucceeded) {
       console.error("Nenhum canal conseguiu entregar a notificação", {
         bgDate: todayStr,
         pushSent: sentCount,
         whatsappResult,
       });
     }
+
+    if (!whatsappComplete) {
+      console.warn("Envio de WhatsApp incompleto; será retomado na próxima execução", {
+        bgDate: todayStr,
+        pending: whatsappPending,
+      });
+    }
+
 
     return new Response(
       JSON.stringify({
