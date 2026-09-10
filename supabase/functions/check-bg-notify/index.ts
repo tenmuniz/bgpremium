@@ -313,20 +313,11 @@ Deno.serve(async (req) => {
       .eq("bg_date", todayStr)
       .maybeSingle();
 
-    // O registro geral também contabiliza push. O WhatsApp só é considerado
-    // concluído quando TODOS os arquivos foram entregues a TODOS os
-    // destinatários ativos — controle feito dentro de send-bg-whatsapp
-    // (idempotente por arquivo/destinatário). Por isso não encerramos o fluxo
-    // aqui: se um envio caiu no meio, a próxima execução do cron retoma.
-    const { data: waFailures } = await supabase
-      .from("whatsapp_send_log")
-      .select("id")
-      .eq("bg_date", todayStr)
-      .eq("success", false)
-      .limit(1);
+    // Não encerramos o fluxo aqui: o WhatsApp só é considerado concluído quando
+    // TODOS os arquivos chegaram a TODOS os destinatários ativos. Esse controle
+    // é feito dentro de send-bg-whatsapp (idempotente por arquivo/destinatário),
+    // então se um lote caiu no meio a próxima execução do cron retoma o restante.
 
-    const hadWhatsappFailure = (waFailures?.length ?? 0) > 0;
-    void hadWhatsappFailure;
 
 
     // Call fetch-bg to check today's BG
