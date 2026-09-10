@@ -313,22 +313,12 @@ Deno.serve(async (req) => {
       .eq("bg_date", todayStr)
       .maybeSingle();
 
-    // O registro geral também contabiliza push. Só encerrar o fluxo quando
-    // houver confirmação de que ao menos um PDF foi enviado pelo WhatsApp.
-    const { data: whatsappDelivery } = await supabase
-      .from("whatsapp_send_log")
-      .select("id")
-      .eq("bg_date", todayStr)
-      .eq("success", true)
-      .limit(1)
-      .maybeSingle();
+    // Não encerramos o fluxo aqui: o WhatsApp só é considerado concluído quando
+    // TODOS os arquivos chegaram a TODOS os destinatários ativos. Esse controle
+    // é feito dentro de send-bg-whatsapp (idempotente por arquivo/destinatário),
+    // então se um lote caiu no meio a próxima execução do cron retoma o restante.
 
-    if (logEntry && whatsappDelivery) {
-      return new Response(
-        JSON.stringify({ skipped: true, reason: "WhatsApp já enviado hoje" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
+
 
     // Call fetch-bg to check today's BG
     const monthUrl = getCategoryUrl(brasilia.getFullYear(), brasilia.getMonth());
@@ -456,20 +446,30 @@ Deno.serve(async (req) => {
     }
 
     const whatsappSent = typeof whatsappResult?.sent === "number" ? whatsappResult.sent : 0;
-    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0;
+    const whatsappComplete = whatsappResult?.complete === true;
+    const whatsappPending = typeof whatsappResult?.pending === "number" ? whatsappResult.pending : null;
+    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0 || whatsappComplete;
 
     if (anyDeliverySucceeded && !logEntry) {
       await supabase.from("notification_log").insert({
         bg_date: todayStr,
         sent_count: sentCount + whatsappSent,
       });
-    } else {
+    } else if (!anyDeliverySucceeded) {
       console.error("Nenhum canal conseguiu entregar a notificação", {
         bgDate: todayStr,
         pushSent: sentCount,
         whatsappResult,
       });
     }
+
+    if (!whatsappComplete) {
+      console.warn("Envio de WhatsApp incompleto; será retomado na próxima execução", {
+        bgDate: todayStr,
+        pending: whatsappPending,
+      });
+    }
+
 
     return new Response(
       JSON.stringify({

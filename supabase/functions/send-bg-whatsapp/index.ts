@@ -124,10 +124,15 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const started = Date.now();
+    // Orçamento de tempo por invocação. Envios restantes são retomados na
+    // próxima execução do cron (a função é idempotente por arquivo/destinatário).
+    const TIME_BUDGET_MS = 90_000;
     const body = await req.json().catch(() => ({}));
 
     // Modo novo (items[]) ou legado (bgUrl/bgTitle)
     const bgDate = String(body.bgDate ?? new Date().toLocaleDateString("pt-BR"));
+    const force = Boolean(body.force);
     let items: SendItem[] = [];
 
     if (Array.isArray(body.items) && body.items.length > 0) {
@@ -150,129 +155,174 @@ Deno.serve(async (req) => {
       return json({ error: "Nenhum item para enviar (forneça items[] ou bgUrl)" }, 400);
     }
 
-    // 1. Baixar os PDFs em paralelo. Em dias com vários aditamentos, o fluxo
-    // sequencial excedia o tempo máximo da função antes do primeiro envio.
+    // 1. Destinatários ativos
+    const { data: recipients, error: recErr } = await supabase
+      .from("whatsapp_recipients")
+      .select("id, name, phone, active, kind")
+      .eq("active", true)
+      .order("created_at", { ascending: true });
+    if (recErr) throw recErr;
+
+    if (!recipients?.length) {
+      return json({ skipped: true, complete: true, reason: "Nenhum destinatário ativo", sent: 0 });
+    }
+
+    // 2. Envios já confirmados hoje (idempotência / retomada)
+    const alreadySent = new Set<string>();
+    if (!force) {
+      const { data: doneRows, error: doneErr } = await supabase
+        .from("whatsapp_send_log")
+        .select("recipient_phone, bg_title")
+        .eq("bg_date", bgDate)
+        .eq("success", true);
+      if (doneErr) console.error("Falha ao ler histórico de envios:", doneErr.message);
+      for (const row of doneRows ?? []) {
+        alreadySent.add(`${row.recipient_phone}|${row.bg_title ?? ""}`);
+      }
+    }
+
+    // 3. Pares (destinatário x arquivo) que ainda faltam
+    const pendingPairs: Array<{ recipient: typeof recipients[number]; item: SendItem }> = [];
+    for (const r of recipients) {
+      for (const item of items) {
+        if (!alreadySent.has(`${r.phone}|${item.title}`)) {
+          pendingPairs.push({ recipient: r, item });
+        }
+      }
+    }
+
+    if (pendingPairs.length === 0) {
+      return json({
+        success: true,
+        complete: true,
+        alreadyComplete: true,
+        sent: 0,
+        pending: 0,
+        recipients: recipients.length,
+        files: items.length,
+      });
+    }
+
+    // 4. Baixa apenas os arquivos ainda necessários (em paralelo)
+    const neededTitles = new Set(pendingPairs.map((p) => p.item.title));
+    const neededItems = items.filter((it) => neededTitles.has(it.title));
+
     const downloadResults = await Promise.allSettled(
-      items.map((item) => prepareFile(item, supabaseUrl, serviceKey)),
+      neededItems.map((item) => prepareFile(item, supabaseUrl, serviceKey)),
     );
-    const prepared: PreparedFile[] = [];
+    const preparedByTitle = new Map<string, PreparedFile>();
     const downloadErrors: string[] = [];
-    for (const result of downloadResults) {
-      if (result.status === "fulfilled") prepared.push(result.value);
-      else {
+    downloadResults.forEach((result, idx) => {
+      if (result.status === "fulfilled") {
+        preparedByTitle.set(neededItems[idx].title, result.value);
+      } else {
         const message = result.reason instanceof Error ? result.reason.message : "Falha desconhecida no download";
         downloadErrors.push(message);
         console.error(message);
       }
-    }
+    });
 
-    if (prepared.length === 0) {
-      return json({ error: "Falha ao baixar todos os arquivos" }, 502);
-    }
-
-    // 2. Destinatários ativos
-    const { data: recipients, error: recErr } = await supabase
-      .from("whatsapp_recipients")
-      .select("id, name, phone, active, kind")
-      .eq("active", true);
-    if (recErr) throw recErr;
-
-    if (!recipients?.length) {
-      return json({ skipped: true, reason: "Nenhum destinatário ativo", sent: 0 });
+    if (preparedByTitle.size === 0) {
+      return json({ error: "Falha ao baixar todos os arquivos", complete: false, downloadErrors }, 502);
     }
 
     let sent = 0;
     let failed = 0;
     let skippedInvalid = 0;
+    let timedOut = false;
+    const invalidGroupPhones = new Set<string>();
     const results: Array<{ phone: string; title: string; success: boolean; error?: string }> = [];
 
-    const total = prepared.length;
+    const total = items.length;
+    const titleIndex = new Map(items.map((it, i) => [it.title, i]));
 
-    // 3. Para cada destinatário, envia todos os arquivos em sequência
-    for (const r of recipients) {
-      let stopRecipient = false;
-      for (let idx = 0; idx < prepared.length; idx++) {
-        const file = prepared[idx];
-        const caption = total > 1
-          ? `📋 BG ${bgDate} (${idx + 1}/${total}): ${file.title}`
-          : `📋 Novo BG: ${file.title} – ${bgDate}`;
-
-        try {
-          const res = await fetchWithTimeout(`${wapiUrl}/send/media`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              token: wapiToken,
-            },
-            body: JSON.stringify({
-              number: r.phone,
-              type: "document",
-              file: file.base64,
-              docName: file.docName,
-              text: caption,
-              instance: instanceName,
-            }),
-          }, 30_000);
-
-          const ok = res.ok;
-          let errMsg: string | undefined;
-          if (!ok) {
-            errMsg = await getEvolutionError(res);
-          }
-
-          const invalidGroup = !ok && r.kind === "group" && isInvalidGroupMembership(errMsg);
-          if (ok) sent++;
-          else if (invalidGroup) {
-            skippedInvalid++;
-            stopRecipient = true;
-          } else failed++;
-          results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
-
-          const { error: logError } = await supabase.from("whatsapp_send_log").insert({
-            bg_date: bgDate,
-            bg_title: file.title,
-            recipient_phone: r.phone,
-            recipient_name: r.name,
-            success: ok,
-            error_message: errMsg ?? null,
-          });
-          if (logError) console.error("Falha ao registrar envio:", logError.message);
-        } catch (e) {
-          failed++;
-          const errMsg = e instanceof Error ? e.message : "Erro desconhecido";
-          results.push({ phone: r.phone, title: file.title, success: false, error: errMsg });
-          const { error: logError } = await supabase.from("whatsapp_send_log").insert({
-            bg_date: bgDate,
-            bg_title: file.title,
-            recipient_phone: r.phone,
-            recipient_name: r.name,
-            success: false,
-            error_message: errMsg,
-          });
-          if (logError) console.error("Falha ao registrar erro de envio:", logError.message);
-        }
-
-        // Anti-rate-limit entre envios consecutivos pro mesmo destinatário
-        if (stopRecipient) break;
-        if (idx < prepared.length - 1) await sleep(800);
+    // 5. Envia cada par pendente, respeitando o orçamento de tempo
+    for (const pair of pendingPairs) {
+      if (Date.now() - started > TIME_BUDGET_MS) {
+        timedOut = true;
+        break;
       }
+      const r = pair.recipient;
+      if (invalidGroupPhones.has(r.phone)) continue;
+
+      const file = preparedByTitle.get(pair.item.title);
+      if (!file) continue; // download falhou; tenta na próxima execução
+
+      const idx = titleIndex.get(pair.item.title) ?? 0;
+      const caption = total > 1
+        ? `📋 BG ${bgDate} (${idx + 1}/${total}): ${file.title}`
+        : `📋 Novo BG: ${file.title} – ${bgDate}`;
+
+      let ok = false;
+      let errMsg: string | undefined;
+      try {
+        const res = await fetchWithTimeout(`${wapiUrl}/send/media`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            token: wapiToken,
+          },
+          body: JSON.stringify({
+            number: r.phone,
+            type: "document",
+            file: file.base64,
+            docName: file.docName,
+            text: caption,
+            instance: instanceName,
+          }),
+        }, 30_000);
+
+        ok = res.ok;
+        if (!ok) errMsg = await getEvolutionError(res);
+      } catch (e) {
+        ok = false;
+        errMsg = e instanceof Error ? e.message : "Erro desconhecido";
+      }
+
+      const invalidGroup = !ok && r.kind === "group" && isInvalidGroupMembership(errMsg);
+      if (ok) sent++;
+      else if (invalidGroup) {
+        skippedInvalid++;
+        invalidGroupPhones.add(r.phone);
+      } else failed++;
+
+      results.push({ phone: r.phone, title: file.title, success: ok, error: errMsg });
+
+      const { error: logError } = await supabase.from("whatsapp_send_log").insert({
+        bg_date: bgDate,
+        bg_title: file.title,
+        recipient_phone: r.phone,
+        recipient_name: r.name,
+        success: ok,
+        error_message: errMsg ?? null,
+      });
+      if (logError) console.error("Falha ao registrar envio:", logError.message);
+
+      // Anti-rate-limit entre envios consecutivos
+      await sleep(600);
     }
 
+    const attempted = sent + failed + skippedInvalid;
+    const pending = pendingPairs.length - attempted;
+    const complete = pending <= 0 && downloadErrors.length === 0;
     const success = sent > 0;
     const onlyInvalidRecipients = sent === 0 && failed === 0 && skippedInvalid > 0;
 
     return json({
       success,
+      complete,
+      pending: Math.max(pending, 0),
+      timedOut,
       sent,
       failed,
       skippedInvalid,
       skipped: onlyInvalidRecipients,
       reason: onlyInvalidRecipients ? "Grupo inválido: a instância não participa desse grupo. O destinatário não foi desmarcado." : undefined,
-      files: prepared.length,
+      files: preparedByTitle.size,
       downloadFailed: downloadErrors.length,
       downloadErrors,
       recipients: recipients.length,
-      total: prepared.length * recipients.length,
+      total: items.length * recipients.length,
       results,
     }, success || onlyInvalidRecipients ? 200 : 502);
   } catch (e) {
@@ -281,3 +331,4 @@ Deno.serve(async (req) => {
     return json({ error: msg }, 500);
   }
 });
+
