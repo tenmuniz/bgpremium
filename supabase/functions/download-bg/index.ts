@@ -181,6 +181,7 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const startedAt = Date.now();
     const { url, credentials } = (await req.json()) as {
       url?: string;
       credentials?: BGCredentials;
@@ -203,6 +204,7 @@ Deno.serve(async (req) => {
 
     if (resolvedCredentials?.username && resolvedCredentials?.password) {
       await attemptJoomlaLogin(origin, cookieJar, resolvedCredentials);
+      console.log('download-bg: login concluído', { elapsedMs: Date.now() - startedAt });
     }
 
     // Load the file-page HTML (with cookies) – may require login.
@@ -218,6 +220,7 @@ Deno.serve(async (req) => {
     });
 
     const finalPageRes = await followRedirects(pageRes, cookieJar, origin);
+    console.log('download-bg: página carregada', { elapsedMs: Date.now() - startedAt, status: finalPageRes.status });
     if (!finalPageRes.ok) {
       return new Response(JSON.stringify({ error: `Erro ao acessar página: ${finalPageRes.status}` }), {
         status: 502,
@@ -262,6 +265,11 @@ Deno.serve(async (req) => {
     });
 
     const finalDownloadRes = await followRedirects(downloadRes, cookieJar, origin);
+    console.log('download-bg: resposta do PDF recebida', {
+      elapsedMs: Date.now() - startedAt,
+      status: finalDownloadRes.status,
+      contentLength: finalDownloadRes.headers.get('content-length'),
+    });
     if (!finalDownloadRes.ok) {
       const txt = await finalDownloadRes.text();
       return new Response(JSON.stringify({ error: `Erro ao baixar arquivo: ${finalDownloadRes.status}`, details: txt }), {

@@ -205,7 +205,9 @@ Deno.serve(async (req) => {
 
     // 4. Baixa apenas os arquivos ainda necessários (em paralelo)
     const neededTitles = new Set(pendingPairs.map((p) => p.item.title));
-    const neededItems = items.filter((it) => neededTitles.has(it.title));
+    // Processa um PDF por invocação para não exceder o limite de execução com
+    // arquivos grandes. O cron retoma os demais usando o histórico idempotente.
+    const neededItems = items.filter((it) => neededTitles.has(it.title)).slice(0, 1);
 
     const downloadResults = await Promise.allSettled(
       neededItems.map((item) => prepareFile(item, supabaseUrl, serviceKey)),
