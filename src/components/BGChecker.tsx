@@ -278,6 +278,7 @@ export function BGChecker() {
           bgUrl: item.link,
           bgTitle: item.title,
           bgDate: item.date,
+          force: true,
         },
       });
       if (error) throw error;
@@ -310,7 +311,7 @@ export function BGChecker() {
         number: i.number,
       }));
       const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
-        body: { items, bgDate: selectedDateStr },
+        body: { items, bgDate: selectedDateStr, force: true },
       });
       if (error) throw error;
       const r = data as {
