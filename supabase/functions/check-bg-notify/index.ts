@@ -295,16 +295,31 @@ Deno.serve(async (req) => {
 
     const day = brasilia.getDay();
     const hour = brasilia.getHours();
+    const todayStr = formatDateBR(brasilia);
 
-    // Only run on weekdays after 20h.
-    if (day === 0 || day === 6 || hour < 20) {
+    const { data: cfg } = await supabase
+      .from("bg_check_settings")
+      .select("start_hour, end_hour, completed_date")
+      .eq("id", 1)
+      .maybeSingle();
+    const startHour = cfg?.start_hour ?? 19;
+    const endHour = cfg?.end_hour ?? 23;
+
+    // Only run on weekdays inside the configured window.
+    if (day === 0 || day === 6 || hour < startHour || hour >= endHour) {
       return new Response(
-        JSON.stringify({ skipped: true, reason: "Fora do horário (dias úteis >= 20h)" }),
+        JSON.stringify({ skipped: true, reason: `Fora do horário (dias úteis ${startHour}h-${endHour}h)` }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const todayStr = formatDateBR(brasilia);
+    // Stop as soon as every delivery for today is done.
+    if (cfg?.completed_date === todayStr) {
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Envios de hoje já concluídos" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     // Check if already notified today
     const { data: logEntry } = await supabase
@@ -463,7 +478,12 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!whatsappComplete) {
+    if (whatsappComplete) {
+      await supabase
+        .from("bg_check_settings")
+        .update({ completed_date: todayStr, updated_at: new Date().toISOString() })
+        .eq("id", 1);
+    } else {
       console.warn("Envio de WhatsApp incompleto; será retomado na próxima execução", {
         bgDate: todayStr,
         pending: whatsappPending,
