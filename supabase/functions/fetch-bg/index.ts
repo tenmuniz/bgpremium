@@ -61,9 +61,9 @@ async function gestorLogin(): Promise<string> {
   const now = Date.now() / 1000;
   if (cachedToken && cachedToken.exp - now > 600) return cachedToken.token;
 
-  const cpf = (Deno.env.get('GESTORWEB_CPF') ?? '').replace(/\D/g, '');
+  const cpf = (Deno.env.get('GESTORWEB_CPF') ?? Deno.env.get('CPF') ?? '').replace(/\D/g, '');
   const senhaMd5 = (Deno.env.get('GESTORWEB_SENHA_MD5') ?? '').trim().toLowerCase();
-  const senha = Deno.env.get('GESTORWEB_SENHA') ?? '';
+  const senha = Deno.env.get('GESTORWEB_SENHA') ?? Deno.env.get('SENHA') ?? '';
   if (cpf.length !== 11 || (!senhaMd5 && !senha)) {
     throw new AuthError('Credenciais do Gestor.Web não configuradas (GESTORWEB_CPF e GESTORWEB_SENHA).');
   }
