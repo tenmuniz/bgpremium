@@ -239,40 +239,57 @@ async function sendPush(
   }
 }
 
-// ── BG URL builder ──────────────────────────────────────────────────
+// ── Detecção de BG novo (Gestor.Web) ────────────────────────────────
+//
+// O Gestor.Web publica os BGs com atraso variável (às vezes dias depois da
+// data do documento). Por isso não procuramos "o BG de hoje": cada documento
+// tem um id, e enviamos todo documento cujo id ainda não foi registrado em
+// notification_log (bg_date = "doc:<id>").
 
-const MONTH_SLUGS = [
-  "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
-  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
-];
+const DOC_PREFIX = "doc:";
+const NIGHT_PREFIX = "noite:"; // marca que o BG daquela noite já foi enviado
+// Janela noturna (horário de Brasília): das 19h até 03h da madrugada seguinte.
+// O cron roda a cada 5 min; fora da janela, ou depois que o BG da noite já foi
+// enviado, a função retorna sem acessar o Gestor.Web.
+const START_HOUR = 19;
+const END_HOUR_NEXT_DAY = 3; // exclusivo (para às 03:00)
+const SKIP_WEEKDAYS = [6, 0]; // noites de sábado e domingo (não sai BG)
+const AFTER_BG_GRACE_MIN = 30; // continua sondando por aditamentos após o BG
+const MAX_DOCS_PER_RUN = 15;
 
-const MONTHS_FMT = [
-  "JAN", "FEV", "MAR", "ABR", "MAI", "JUN",
-  "JUL", "AGO", "SET", "OUT", "NOV", "DEZ",
-];
-
-const CATEGORY_IDS: Record<number, Partial<Record<number, number>>> = {
-  2026: { 0: 2154, 1: 2155, 2: 2156, 3: 2157, 4: 2167 },
-};
-
-function getCategoryUrl(year: number, month0: number): string {
-  const yearMap = CATEGORY_IDS[year] ?? {};
-  let catId = yearMap[month0];
-  if (!catId) {
-    const known = Object.keys(yearMap).map(Number).sort((a, b) => a - b);
-    if (known.length > 0) {
-      const last = known[known.length - 1];
-      catId = (yearMap[last] as number) + (month0 - last);
-    } else {
-      catId = 2154 + month0;
-    }
-  }
-  return `https://www.pm.pa.gov.br/bg-e-adit/category/${catId}-${MONTH_SLUGS[month0]}.html`;
+interface Item {
+  id: number;
+  title: string;
+  link: string;
+  date: string | null;
+  isAdit: boolean;
+  number: string | null;
 }
 
-function formatDateBR(d: Date): string {
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${dd} ${MONTHS_FMT[d.getMonth()]} ${d.getFullYear()}`;
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+
+async function fetchMonth(mes: string): Promise<Item[]> {
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/fetch-bg`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+    },
+    body: JSON.stringify({ mes, includeAdit: true }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.success) {
+    throw new Error(`fetch-bg ${mes}: ${body?.error ?? `HTTP ${res.status}`}`);
+  }
+  return (Array.isArray(body.items) ? body.items : []).filter(
+    (it: Item) => typeof it?.id === "number" && it.link,
+  );
 }
 
 // ── Main handler ─────────────────────────────────────────────────────
@@ -284,213 +301,187 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
 
   try {
-    // Determine current time in Brasilia (UTC-3)
-    const now = new Date();
-    const brasiliaStr = now.toLocaleString("en-US", { timeZone: "America/Sao_Paulo" });
-    const brasilia = new Date(brasiliaStr);
+    const reqBody = await req.json().catch(() => ({})) as { force?: boolean };
+    const force = Boolean(reqBody?.force);
 
-    const day = brasilia.getDay();
+    const brasilia = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
     const hour = brasilia.getHours();
 
-    // Only run on weekdays after 20h.
-    if (day === 0 || day === 6 || hour < 20) {
-      return new Response(
-        JSON.stringify({ skipped: true, reason: "Fora do horário (dias úteis >= 20h)" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
+    // A "noite" é identificada pela data em que a janela começou
+    // (01:30 de terça pertence à noite de segunda).
+    const nightStart = new Date(brasilia);
+    if (hour < END_HOUR_NEXT_DAY) nightStart.setDate(nightStart.getDate() - 1);
+    const nightKey = `${NIGHT_PREFIX}${nightStart.getFullYear()}-${String(nightStart.getMonth() + 1).padStart(2, "0")}-${String(nightStart.getDate()).padStart(2, "0")}`;
 
-    const todayStr = formatDateBR(brasilia);
-
-    // Check if already notified today
-    const { data: logEntry } = await supabase
-      .from("notification_log")
-      .select("id")
-      .eq("bg_date", todayStr)
-      .maybeSingle();
-
-    // O registro geral também contabiliza push. Só encerrar o fluxo quando
-    // houver confirmação de que ao menos um PDF foi enviado pelo WhatsApp.
-    const { data: whatsappDelivery } = await supabase
-      .from("whatsapp_send_log")
-      .select("id")
-      .eq("bg_date", todayStr)
-      .eq("success", true)
-      .limit(1)
-      .maybeSingle();
-
-    if (logEntry && whatsappDelivery) {
-      return new Response(
-        JSON.stringify({ skipped: true, reason: "WhatsApp já enviado hoje" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // Call fetch-bg to check today's BG
-    const monthUrl = getCategoryUrl(brasilia.getFullYear(), brasilia.getMonth());
-
-    const bgRes = await fetch(
-      `${Deno.env.get("SUPABASE_URL")}/functions/v1/fetch-bg`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-        },
-        body: JSON.stringify({ url: monthUrl, includeAdit: true, targetDate: todayStr }),
+    if (!force) {
+      const inWindow = hour >= START_HOUR || hour < END_HOUR_NEXT_DAY;
+      if (!inWindow) {
+        return json({ skipped: true, reason: `Fora da janela (${START_HOUR}h–0${END_HOUR_NEXT_DAY}h)` });
       }
-    );
-
-    if (!bgRes.ok) {
-      return new Response(
-        JSON.stringify({ error: "Falha ao verificar BG", status: bgRes.status }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      if (SKIP_WEEKDAYS.includes(nightStart.getDay())) {
+        return json({ skipped: true, reason: "Fim de semana (sem BG)" });
+      }
+      const { data: doneTonight } = await supabase
+        .from("notification_log")
+        .select("notified_at")
+        .eq("bg_date", nightKey)
+        .maybeSingle();
+      // Depois de enviar o BG, continua olhando por mais 30 min (aditamentos
+      // costumam sair logo em seguida); depois disso encerra a noite.
+      const doneAt = doneTonight?.notified_at ? new Date(doneTonight.notified_at).getTime() : 0;
+      if (doneAt && Date.now() - doneAt > AFTER_BG_GRACE_MIN * 60_000) {
+        return json({ skipped: true, reason: "BG desta noite já enviado" });
+      }
     }
 
-    const bgData = await bgRes.json();
+    // Mês atual + mês anterior (BG do fim do mês pode ser postado no mês seguinte)
+    const prev = new Date(brasilia.getFullYear(), brasilia.getMonth() - 1, 1);
+    const months = brasilia.getDate() <= 10 ? [ym(brasilia), ym(prev)] : [ym(brasilia)];
+    const items: Item[] = [];
+    for (const mes of months) items.push(...await fetchMonth(mes));
 
-    if (!bgData.success || !bgData.todayBG) {
-      return new Response(
-        JSON.stringify({ skipped: true, reason: "Nenhum BG novo encontrado" }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    const { data: seenRows, error: seenErr } = await supabase
+      .from("notification_log")
+      .select("bg_date")
+      .like("bg_date", `${DOC_PREFIX}%`);
+    if (seenErr) throw new Error(`notification_log: ${seenErr.message}`);
+    const seen = new Set((seenRows ?? []).map((r: { bg_date: string }) => r.bg_date));
+
+    const markSeen = async (ids: number[], sentCount: number) => {
+      if (ids.length === 0) return;
+      const { error } = await supabase.from("notification_log").upsert(
+        ids.map((id) => ({ bg_date: `${DOC_PREFIX}${id}`, sent_count: sentCount })),
+        { onConflict: "bg_date", ignoreDuplicates: true },
       );
+      if (error) console.error("Falha ao registrar documentos:", error.message);
+    };
+
+    // Primeira execução com o Gestor.Web: registra o que já existe sem enviar
+    // (evita disparar todo o acervo do mês no WhatsApp).
+    if (seen.size === 0) {
+      await markSeen(items.map((it) => it.id), 0);
+      return json({ seeded: true, registered: items.length, reason: "Primeira execução: acervo atual registrado sem envio" });
     }
 
+    const newItems = items
+      .filter((it) => !seen.has(`${DOC_PREFIX}${it.id}`))
+      .sort((a, b) => a.id - b.id)
+      .slice(0, MAX_DOCS_PER_RUN);
+
+    if (newItems.length === 0) {
+      return json({ skipped: true, reason: "Nenhum BG novo", checked: items.length });
+    }
+
+    // Agrupa por data do documento (BG + aditamentos do mesmo dia juntos)
+    const groups = new Map<string, Item[]>();
+    for (const it of newItems) {
+      const key = it.date ?? "sem data";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(it);
+    }
+    // BG principal primeiro, depois aditamentos
+    for (const list of groups.values()) {
+      list.sort((a, b) => Number(a.isAdit) - Number(b.isAdit) || a.id - b.id);
+    }
+
+    // ── Push (uma notificação resumindo tudo) ──
+    let pushSent = 0;
+    const expiredIds: string[] = [];
     const { data: subscriptions } = await supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth");
 
-    const payload = JSON.stringify({
-      title: "📋 Novo BG Publicado!",
-      body: `${bgData.todayBG.title} – ${todayStr}`,
-      url: "/",
-    });
-
-    let sentCount = 0;
-    const expiredIds: string[] = [];
-
-    // Não repete push quando ele já foi contabilizado; continua tentando o
-    // WhatsApp até existir uma entrega confirmada no histórico específico.
-    if (!logEntry && (subscriptions?.length ?? 0) > 0) {
+    if ((subscriptions?.length ?? 0) > 0) {
       const { data: vapidRow } = await supabase
         .from("vapid_keys")
         .select("public_key, private_key")
         .eq("id", 1)
         .maybeSingle();
-
-      if (!vapidRow) {
-        console.error("VAPID keys não configuradas; seguindo apenas com WhatsApp");
-      } else {
+      if (vapidRow) {
+        const main = newItems.find((i) => !i.isAdit) ?? newItems[0];
+        const payload = JSON.stringify({
+          title: "📋 Novo BG Publicado!",
+          body: newItems.length > 1 ? `${main.title} (+${newItems.length - 1} arquivo(s))` : main.title,
+          url: "/",
+        });
         const vapidPrivateKeyJwk = JSON.parse(vapidRow.private_key) as JsonWebKey;
-
         for (const sub of subscriptions ?? []) {
-          const ok = await sendPush(
-            sub,
-            payload,
-            vapidRow.public_key,
-            vapidPrivateKeyJwk
-          );
-          if (ok) {
-            sentCount++;
-          } else {
-            expiredIds.push(sub.id);
-          }
+          const ok = await sendPush(sub, payload, vapidRow.public_key, vapidPrivateKeyJwk);
+          if (ok) pushSent++;
+          else expiredIds.push(sub.id);
         }
+      } else {
+        console.error("VAPID keys não configuradas; seguindo apenas com WhatsApp");
       }
     }
-
-    // Clean up expired subscriptions
     if (expiredIds.length > 0) {
-      await supabase
-        .from("push_subscriptions")
-        .delete()
-        .in("id", expiredIds);
+      await supabase.from("push_subscriptions").delete().in("id", expiredIds);
     }
 
-    // Best-effort: send PDF via WhatsApp to registered recipients
-    // Envia BG + todos os aditamentos do dia
-    const todaysItems = Array.isArray(bgData.items)
-      ? bgData.items
-          .filter((it: any) => it?.date === todayStr && it?.link)
-          .map((it: any) => ({
-            url: it.link,
-            title: it.title,
-            isAdit: Boolean(it.isAdit),
-            number: it.number ?? null,
-          }))
-      : [{
-          url: bgData.todayBG.link,
-          title: bgData.todayBG.title,
-          isAdit: false,
-        }];
-
-    let whatsappResult: Record<string, unknown> | null = null;
-    try {
-      const waRes = await fetch(
-        `${Deno.env.get("SUPABASE_URL")}/functions/v1/send-bg-whatsapp`,
-        {
+    // ── WhatsApp (um lote por data) ──
+    const results: Record<string, unknown>[] = [];
+    let whatsappTotal = 0;
+    let deliveredMainBG = false;
+    for (const [bgDate, list] of groups) {
+      let waBody: Record<string, unknown> = {};
+      let status = 0;
+      try {
+        const waRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-bg-whatsapp`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
           },
           body: JSON.stringify({
-            items: todaysItems,
-            bgDate: todayStr,
+            bgDate,
+            items: list.map((it) => ({ url: it.link, title: it.title, isAdit: it.isAdit, number: it.number })),
           }),
-        },
-      );
-      const waBody = await waRes.json().catch(() => ({}));
-      whatsappResult = {
-        status: waRes.status,
-        ...(waBody && typeof waBody === "object" ? waBody as Record<string, unknown> : {}),
-      };
-    } catch (e) {
-      whatsappResult = { error: e instanceof Error ? e.message : "erro whatsapp" };
-      console.error("send-bg-whatsapp call failed:", whatsappResult);
-    }
-
-    const whatsappSent = typeof whatsappResult?.sent === "number" ? whatsappResult.sent : 0;
-    const anyDeliverySucceeded = sentCount > 0 || whatsappSent > 0;
-
-    if (anyDeliverySucceeded && !logEntry) {
-      await supabase.from("notification_log").insert({
-        bg_date: todayStr,
-        sent_count: sentCount + whatsappSent,
-      });
-    } else {
-      console.error("Nenhum canal conseguiu entregar a notificação", {
-        bgDate: todayStr,
-        pushSent: sentCount,
-        whatsappResult,
-      });
-    }
-
-    return new Response(
-      JSON.stringify({
-        success: anyDeliverySucceeded,
-        sent: sentCount,
-        expired: expiredIds.length,
-        bg: bgData.todayBG.title,
-        whatsapp: whatsappResult,
-        logged: anyDeliverySucceeded,
-      }),
-      {
-        status: anyDeliverySucceeded ? 200 : 502,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+        status = waRes.status;
+        waBody = await waRes.json().catch(() => ({}));
+      } catch (e) {
+        waBody = { error: e instanceof Error ? e.message : "erro whatsapp" };
       }
-    );
+
+      const sent = typeof waBody.sent === "number" ? waBody.sent : 0;
+      const noRecipients = waBody.skipped === true && /destinat/i.test(String(waBody.reason ?? ""));
+      whatsappTotal += sent;
+
+      // Só marca como enviado se o WhatsApp entregou (ou não há destinatários);
+      // caso contrário tenta de novo na próxima verificação.
+      if (sent > 0 || noRecipients) {
+        await markSeen(list.map((it) => it.id), sent + pushSent);
+        if (list.some((it) => !it.isAdit)) deliveredMainBG = true;
+      } else {
+        console.error("WhatsApp não entregou; nova tentativa na próxima execução", { bgDate, status, waBody });
+      }
+      results.push({ bgDate, files: list.map((it) => it.title), status, ...waBody });
+    }
+
+    // BG principal entregue → encerra a sondagem desta noite.
+    // Aditamentos que saírem depois serão enviados na noite seguinte (controle por id).
+    if (deliveredMainBG) {
+      await supabase.from("notification_log").upsert(
+        { bg_date: nightKey, sent_count: whatsappTotal + pushSent },
+        { onConflict: "bg_date", ignoreDuplicates: true },
+      );
+    }
+
+    return json({
+      success: whatsappTotal > 0 || pushSent > 0,
+      nightDone: deliveredMainBG,
+      newDocs: newItems.length,
+      pushSent,
+      expired: expiredIds.length,
+      whatsapp: results,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("check-bg-notify error:", msg);
-    return new Response(JSON.stringify({ error: msg }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: msg }, 500);
   }
 });

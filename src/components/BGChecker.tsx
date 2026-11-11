@@ -472,7 +472,7 @@ export function BGChecker() {
 
         {autoCheck && isSelectedDateToday && !bgFoundToday && consecutiveErrors >= 3 && (
           <p className="text-xs text-amber-500 text-center italic">
-            ⚠️ Site da PMPA indisponível — verificação pausada.
+            ⚠️ Gestor.Web indisponível — verificação pausada.
             <button 
               onClick={() => { setConsecutiveErrors(0); performCheck(false); }}
               className="ml-1 underline hover:no-underline"
@@ -493,7 +493,7 @@ export function BGChecker() {
       {siteOffline && result && !result.success && (
         <div className="card-elevated p-6 space-y-3 animate-in fade-in-50 slide-in-from-bottom-4 duration-300 text-center">
           <p className="text-2xl">🔌</p>
-          <p className="text-sm font-medium text-foreground">Site da PMPA temporariamente indisponível</p>
+          <p className="text-sm font-medium text-foreground">Gestor.Web temporariamente indisponível</p>
           <p className="text-xs text-muted-foreground">
             O servidor está fora do ar ou com problemas de certificado SSL. A verificação será retomada automaticamente quando o site voltar.
           </p>
@@ -510,7 +510,7 @@ export function BGChecker() {
                   : 'text-sm font-medium text-destructive text-center'
               }
             >
-              {result.auth.success ? 'Login realizado com sucesso' : 'Falha no login (verifique usuário/senha)'}
+              {result.auth.success ? 'Login realizado com sucesso' : 'Falha no login do Gestor.Web (verifique CPF/senha nos segredos)'}
             </p>
           )}
           {result.success ? (

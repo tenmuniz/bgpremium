@@ -1,7 +1,13 @@
+// Busca a lista de BGs/Aditamentos no Gestor.Web PMPA (gestorweb.pm.pa.gov.br).
+// A API fica em apiapoio.pm.pa.gov.br e exige login (CPF + MD5 da senha → JWT válido por 7 dias).
+import { crypto as stdCrypto } from "https://deno.land/std@0.224.0/crypto/mod.ts";
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+const API_BASE = 'https://apiapoio.pm.pa.gov.br';
 
 interface BGItem {
   title: string;
@@ -9,6 +15,8 @@ interface BGItem {
   date: string | null;
   isAdit: boolean;
   number: string | null;
+  id?: number;
+  createdAt?: string | null;
 }
 
 interface BGResponse {
@@ -16,552 +24,198 @@ interface BGResponse {
   items: BGItem[];
   todayBG: BGItem | null;
   lastBG: BGItem | null;
-  auth?: {
-    attempted: boolean;
-    success: boolean;
-  };
+  auth?: { attempted: boolean; success: boolean };
   error?: string;
 }
 
-interface BGCredentials {
-  username: string;
-  password: string;
+interface GestorDoc {
+  id: number;
+  categoria?: string;
+  titulo?: string;
+  numero?: string | null;
+  data_documento?: string | null;
+  criado_em?: string | null;
 }
 
-const getDefaultCredentials = (): BGCredentials | null => {
-  const username = Deno.env.get('BG_DEFAULT_USERNAME') ?? '';
-  const password = Deno.env.get('BG_DEFAULT_PASSWORD') ?? '';
-  if (!username.trim() || !password) return null;
-  return { username: username.trim(), password };
+// ── Gestor.Web: login + chamadas autenticadas ───────────────────────
+
+const MONTHS_FMT = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+
+let cachedToken: { token: string; exp: number } | null = null;
+
+const md5Hex = async (text: string) => {
+  const buf = await stdCrypto.subtle.digest('MD5', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 };
 
-// Mapa de meses em português (aceita 3 ou 4+ letras: MAI/MAIO, ABR/ABRIL, etc.)
+const decodeJwtExp = (token: string): number => {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return Number(payload.exp) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+async function gestorLogin(): Promise<string> {
+  const now = Date.now() / 1000;
+  if (cachedToken && cachedToken.exp - now > 600) return cachedToken.token;
+
+  const cpf = (Deno.env.get('GESTORWEB_CPF') ?? '').replace(/\D/g, '');
+  const senhaMd5 = (Deno.env.get('GESTORWEB_SENHA_MD5') ?? '').trim().toLowerCase();
+  const senha = Deno.env.get('GESTORWEB_SENHA') ?? '';
+  if (cpf.length !== 11 || (!senhaMd5 && !senha)) {
+    throw new AuthError('Credenciais do Gestor.Web não configuradas (GESTORWEB_CPF e GESTORWEB_SENHA).');
+  }
+
+  const res = await fetch(`${API_BASE}/api/v1/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ cpf, senha: senhaMd5 || (await md5Hex(senha)) }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.token) {
+    throw new AuthError(`Login no Gestor.Web falhou (HTTP ${res.status}): ${data?.error ?? data?.message ?? 'sem token'}`);
+  }
+  cachedToken = { token: data.token, exp: decodeJwtExp(data.token) };
+  return data.token;
+}
+
+class AuthError extends Error {}
+
+async function gestorGet(path: string): Promise<Response> {
+  const doFetch = async (token: string) =>
+    fetch(`${API_BASE}/${path.replace(/^\/+/, '')}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, application/pdf, */*' },
+      signal: AbortSignal.timeout(45000),
+    });
+  let res = await doFetch(await gestorLogin());
+  if (res.status === 401) {
+    cachedToken = null; // token expirado/revogado → novo login
+    res = await doFetch(await gestorLogin());
+  }
+  return res;
+}
+
+async function listDocsForMonth(mes: string): Promise<GestorDoc[]> {
+  const all: GestorDoc[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const res = await gestorGet(`boletins/bg/documentos?page=${page}&limit=100&mes=${mes}`);
+    if (!res.ok) throw new Error(`Erro ao listar boletins (HTTP ${res.status})`);
+    const body = await res.json();
+    const data: GestorDoc[] = Array.isArray(body?.data) ? body.data : [];
+    all.push(...data);
+    if (data.length === 0 || all.length >= Number(body?.total ?? 0)) break;
+  }
+  return all;
+}
+
+function docToItem(d: GestorDoc): BGItem {
+  const title = String(d.titulo ?? `Documento ${d.id}`).trim();
+  let date: string | null = null;
+  const m = String(d.data_documento ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) date = `${m[3]} ${MONTHS_FMT[Number(m[2]) - 1]} ${m[1]}`;
+  const numero = String(d.numero ?? '').split('/')[0].trim() || title.match(/n[ºo°]\s*(\d+)/i)?.[1] || null;
+  return {
+    title,
+    link: `${API_BASE}/boletins/bg/documentos/${d.id}/arquivo`,
+    date,
+    isAdit: /^aditamento/i.test(title),
+    number: numero,
+    id: d.id,
+    createdAt: d.criado_em ?? null,
+  };
+}
+
+// ── Datas ───────────────────────────────────────────────────────────
+
 const MONTHS_PT: Record<string, number> = {
-  'JAN': 0, 'JANEIRO': 0,
-  'FEV': 1, 'FEVEREIRO': 1,
-  'MAR': 2, 'MARCO': 2, 'MARÇO': 2,
-  'ABR': 3, 'ABRIL': 3,
-  'MAI': 4, 'MAIO': 4,
-  'JUN': 5, 'JUNHO': 5,
-  'JUL': 6, 'JULHO': 6,
-  'AGO': 7, 'AGOSTO': 7,
-  'SET': 8, 'SETEMBRO': 8,
-  'OUT': 9, 'OUTUBRO': 9,
-  'NOV': 10, 'NOVEMBRO': 10,
-  'DEZ': 11, 'DEZEMBRO': 11,
+  JAN: 0, JANEIRO: 0, FEV: 1, FEVEREIRO: 1, MAR: 2, MARCO: 2, 'MARÇO': 2, ABR: 3, ABRIL: 3,
+  MAI: 4, MAIO: 4, JUN: 5, JUNHO: 5, JUL: 6, JULHO: 6, AGO: 7, AGOSTO: 7, SET: 8, SETEMBRO: 8,
+  OUT: 9, OUTUBRO: 9, NOV: 10, NOVEMBRO: 10, DEZ: 11, DEZEMBRO: 11,
 };
 
 function parseDate(dateStr: string): Date | null {
-  // Formato esperado: "20 JAN 2026" ou "4 MAIO 2026"
   const match = dateStr.match(/(\d{1,2})\s+([A-ZÇ]{3,9})\s+(\d{4})/i);
   if (!match) return null;
-
-  const day = parseInt(match[1], 10);
   const month = MONTHS_PT[match[2].toUpperCase()];
-  const year = parseInt(match[3], 10);
-
   if (month === undefined) return null;
-
-  return new Date(year, month, day);
+  return new Date(parseInt(match[3], 10), month, parseInt(match[1], 10));
 }
 
-function extractBGItems(html: string, baseUrl: string): BGItem[] {
-  const items: BGItem[] = [];
-
-  const decodeHtml = (s: string) =>
-    s
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#039;/gi, "'")
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const hasBGWord = (t: string) =>
-    // Evita falsos positivos como "GABGOV" (contém "BG" no meio)
-    /(?:^|\b)(?:ADIT\.?\s*)?BG\b/i.test(t);
-
-  const hasBGNumber = (t: string) =>
-    // Aceita variações comuns: "N.º", "Nº", "N°", "N 2", "BG N 2", etc.
-    /\b(?:BG\s*)?(?:N\s*\.?\s*(?:º|°)?|Nº|N°)\s*(\d+)\b/i.test(t) ||
-    /\bbg\s*[-_]?\s*n\s*[-_]?\s*(\d+)\b/i.test(t);
-
-  const isLikelyBGTitle = (t: string) => hasBGWord(t) && hasBGNumber(t);
-
-  const deriveTitleFromLink = (rawLink: string) => {
-    try {
-      const u = new URL(rawLink, baseUrl);
-      const last = u.pathname.split('/').filter(Boolean).pop() ?? '';
-      const slug = last.replace(/\.html?$/i, '');
-      const decoded = decodeURIComponent(slug);
-      return decoded.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-    } catch {
-      const cleaned = rawLink.split('#')[0]?.split('?')[0] ?? rawLink;
-      const last = cleaned.split('/').filter(Boolean).pop() ?? cleaned;
-      const slug = last.replace(/\.html?$/i, '');
-      try {
-        return decodeURIComponent(slug).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-      } catch {
-        return slug.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-      }
-    }
-  };
-
-  const looksLikeBGSlug = (rawLink: string) => {
-    // Ex.: .../file/41101-bg-n-2-de-6-jan-2026.html
-    // Ex.: .../file/41134-adit-bg-n-12-i-de-20-jan-2026-ordens-de-servico.html
-    return /\/bg-e-adit\/file\//i.test(rawLink) && /(?:^|[\/-])(?:adit-)?bg-n-?\d+/i.test(rawLink);
-  };
-
-  const MONTHS_SLUG: Record<string, string> = {
-    jan: 'JAN',
-    fev: 'FEV',
-    mar: 'MAR',
-    abr: 'ABR',
-    mai: 'MAI',
-    jun: 'JUN',
-    jul: 'JUL',
-    ago: 'AGO',
-    set: 'SET',
-    out: 'OUT',
-    nov: 'NOV',
-    dez: 'DEZ',
-  };
-
-  const normalizeLink = (rawLink: string) => {
-    let link = rawLink;
-    if (!link.startsWith('http')) {
-      const urlObj = new URL(baseUrl);
-      if (link.startsWith('/')) {
-        link = `${urlObj.protocol}//${urlObj.host}${link}`;
-      } else {
-        const basePath = baseUrl.substring(0, baseUrl.lastIndexOf('/') + 1);
-        link = `${basePath}${link}`;
-      }
-    }
-    return link;
-  };
-
-  const seen = new Set<string>();
-
-  const pushItem = (titleRaw: string, rawLink: string) => {
-    let title = decodeHtml(titleRaw);
-
-    // Alguns links de BG no template podem vir com texto genérico (ex.: "Download")
-    // Nesse caso, tentamos derivar um título a partir do slug do link.
-    if (!isLikelyBGTitle(title)) {
-      if (!looksLikeBGSlug(rawLink)) return;
-      const derived = deriveTitleFromLink(rawLink);
-      // Monta um título "melhor" para exibição e para extrações (data/número/isAdit)
-      // mantendo a info do slug.
-      title = derived;
-    }
-
-    const isAdit = /ADIT\.?\s*BG\b/i.test(title) || /(?:^|[\/-])adit[-_]/i.test(rawLink);
-
-    // Extrai número do BG
-    const numberMatch =
-      title.match(/\b(?:BG\s*)?(?:N\s*\.?\s*(?:º|°)?|Nº|N°)\s*(\d+)\b/i) ||
-      title.match(/\bbg\s*[-_]?\s*n\s*[-_]?\s*(\d+)\b/i) ||
-      rawLink.match(/\bbg-n-?(\d+)\b/i);
-    const number = numberMatch ? numberMatch[1] : null;
-
-    // Extrai data (primeiro pelo título, depois tenta pelo slug do link)
-    // Aceita mês em 3 letras (MAI) ou nome completo (MAIO, ABRIL, etc.)
-    const MONTH_NORMALIZE: Record<string, string> = {
-      JAN: 'JAN', JANEIRO: 'JAN',
-      FEV: 'FEV', FEVEREIRO: 'FEV',
-      MAR: 'MAR', MARCO: 'MAR', 'MARÇO': 'MAR',
-      ABR: 'ABR', ABRIL: 'ABR',
-      MAI: 'MAI', MAIO: 'MAI',
-      JUN: 'JUN', JUNHO: 'JUN',
-      JUL: 'JUL', JULHO: 'JUL',
-      AGO: 'AGO', AGOSTO: 'AGO',
-      SET: 'SET', SETEMBRO: 'SET',
-      OUT: 'OUT', OUTUBRO: 'OUT',
-      NOV: 'NOV', NOVEMBRO: 'NOV',
-      DEZ: 'DEZ', DEZEMBRO: 'DEZ',
-    };
-    let dateStr: string | null = null;
-    const dateMatch = title.match(/(\d{1,2})\s+([A-ZÇ]{3,9})\s+(\d{4})/i);
-    if (dateMatch) {
-      const monAbbr = MONTH_NORMALIZE[dateMatch[2].toUpperCase()];
-      if (monAbbr) dateStr = `${dateMatch[1].padStart(2, '0')} ${monAbbr} ${dateMatch[3]}`;
-    }
-    if (!dateStr) {
-      const slugMatch = rawLink.match(/-de-(\d{1,2})-([a-z]{3,9})-(\d{4})/i);
-      if (slugMatch) {
-        const m = MONTH_NORMALIZE[slugMatch[2].toUpperCase()] ?? MONTHS_SLUG[slugMatch[2].toLowerCase()];
-        if (m) dateStr = `${slugMatch[1].padStart(2, '0')} ${m} ${slugMatch[3]}`;
-      }
-    }
-
-    const link = normalizeLink(rawLink);
-    if (seen.has(link)) return;
-    seen.add(link);
-
-    items.push({
-      title,
-      link,
-      date: dateStr,
-      isAdit,
-      number,
-    });
-  };
-
-  // 1) Prioriza links de arquivo (onde realmente ficam os BGs)
-  const fileLinkRegex = /<a[^>]+href=["']([^"']*\/bg-e-adit\/file\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  let match;
-  while ((match = fileLinkRegex.exec(html)) !== null) {
-    pushItem(match[2], match[1]);
-  }
-
-  // 2) Fallback: alguns templates podem listar BGs sem cair no padrão acima
-  const anyLinkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  while ((match = anyLinkRegex.exec(html)) !== null) {
-    const href = match[1];
-    // evita capturar navegação de categorias/âncoras quando não há BG real
-    if (!/\/bg-e-adit\//i.test(href)) continue;
-    pushItem(match[2], href);
-  }
-
-  return items;
+function brasiliaToday(): Date {
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+  d.setHours(0, 0, 0, 0);
+  return d;
 }
 
-function findBGForDate(items: BGItem[], targetDate: Date, includeAdit: boolean): BGItem | null {
-  const target = new Date(targetDate);
-  target.setHours(0, 0, 0, 0);
-  
-  for (const item of items) {
-    if (!item.date) continue;
-    if (!includeAdit && item.isAdit) continue;
-    
-    const itemDate = parseDate(item.date);
-    if (!itemDate) continue;
-    
-    if (itemDate.getTime() === target.getTime()) {
-      return item;
-    }
-  }
-  
-  return null;
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+function findBGForDate(items: BGItem[], target: Date, includeAdit: boolean): BGItem | null {
+  return items.find((it) => {
+    if (!it.date || (!includeAdit && it.isAdit)) return false;
+    const d = parseDate(it.date);
+    return d?.getTime() === target.getTime();
+  }) ?? null;
 }
 
 function findLastBG(items: BGItem[], includeAdit: boolean): BGItem | null {
-  let lastItem: BGItem | null = null;
+  let last: BGItem | null = null;
   let lastDate: Date | null = null;
-  
-  for (const item of items) {
-    if (!item.date) continue;
-    if (!includeAdit && item.isAdit) continue;
-    
-    const itemDate = parseDate(item.date);
-    if (!itemDate) continue;
-    
-    if (!lastDate || itemDate > lastDate) {
-      lastDate = itemDate;
-      lastItem = item;
+  for (const it of items) {
+    if (!it.date || (!includeAdit && it.isAdit)) continue;
+    const d = parseDate(it.date);
+    if (d && (!lastDate || d > lastDate)) {
+      lastDate = d;
+      last = it;
     }
   }
-  
-  return lastItem;
+  return last;
 }
 
+// ── Handler ─────────────────────────────────────────────────────────
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
+  if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
-    const { url, includeAdit = false, credentials, targetDate } = await req.json() as {
-      url?: string;
+    const body = await req.json().catch(() => ({})) as {
       includeAdit?: boolean;
-      credentials?: BGCredentials;
       targetDate?: string;
+      mes?: string; // "YYYY-MM" (opcional)
     };
+    const includeAdit = Boolean(body.includeAdit);
 
-    if (!url) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'URL é obrigatória' } as BGResponse),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
+    const target = (body.targetDate && parseDate(body.targetDate.trim())) || brasiliaToday();
+    target.setHours(0, 0, 0, 0);
+    const mes = /^\d{4}-\d{2}$/.test(body.mes ?? '') ? body.mes! : ym(target);
 
-    // Tenta HTTPS primeiro; se falhar, tenta HTTP como fallback
-    console.log('Buscando BGs de:', url);
-
-    const targetUrl = new URL(url);
-    const origin = `${targetUrl.protocol}//${targetUrl.host}`;
-
-    const getSetCookie = (res: Response): string[] => {
-      // Deno may expose getSetCookie(); fallback to single header.
-      const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-      const multi = anyHeaders.getSetCookie?.();
-      if (multi?.length) return multi;
-      const single = res.headers.get('set-cookie');
-      return single ? [single] : [];
-    };
-
-    const mergeCookies = (cookieJar: Map<string, string>, setCookieHeaders: string[]) => {
-      for (const raw of setCookieHeaders) {
-        // take only first "name=value" before ';'
-        const first = raw.split(';')[0]?.trim();
-        if (!first) continue;
-        const eq = first.indexOf('=');
-        if (eq <= 0) continue;
-        const name = first.slice(0, eq).trim();
-        const value = first.slice(eq + 1).trim();
-        if (!name) continue;
-        cookieJar.set(name, value);
-      }
-    };
-
-    const cookieHeader = (cookieJar: Map<string, string>) =>
-      Array.from(cookieJar.entries())
-        .map(([k, v]) => `${k}=${v}`)
-        .join('; ');
-
-    const fetchWithCookies = async (
-      input: string,
-      init: RequestInit & { cookieJar: Map<string, string> }
-    ): Promise<Response> => {
-      const { cookieJar, ...rest } = init;
-      const headers = new Headers(rest.headers ?? undefined);
-      const cookie = cookieHeader(cookieJar);
-      if (cookie) headers.set('Cookie', cookie);
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      try {
-        const res = await fetch(input, { ...rest, headers, signal: controller.signal });
-        mergeCookies(cookieJar, getSetCookie(res));
-        return res;
-      } finally {
-        clearTimeout(timeout);
-      }
-    };
-
-    const followRedirects = async (
-      res: Response,
-      cookieJar: Map<string, string>,
-      max = 6
-    ): Promise<Response> => {
-      let current = res;
-      let i = 0;
-      while (
-        i < max &&
-        [301, 302, 303, 307, 308].includes(current.status)
-      ) {
-        const location = current.headers.get('location');
-        if (!location) break;
-        const nextUrl = new URL(location, origin).toString();
-        current = await fetchWithCookies(nextUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          cookieJar,
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-          },
-        });
-        i++;
-      }
-      return current;
-    };
-
-    const looksLikeLoginPage = (html: string) =>
-      /name=["']password["']|option\s*=\s*com_users|task\s*=\s*user\.login/i.test(html);
-
-    const cookieJar = new Map<string, string>();
-
-    const fallbackCredentials = getDefaultCredentials();
-    const resolvedCredentials =
-      credentials?.username && credentials?.password ? credentials : fallbackCredentials ?? undefined;
-
-    const attemptedAuth = Boolean(resolvedCredentials?.username && resolvedCredentials?.password);
-    let authSuccess = false;
-
-    // If credentials provided, attempt Joomla login first.
-    if (resolvedCredentials?.username && resolvedCredentials?.password) {
-      try {
-        // O site usa Itemid específico para a tela de login
-        const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
-        const loginPageRes = await fetchWithCookies(loginUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          cookieJar,
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-          },
-        });
-        const loginPageHtml = await loginPageRes.text();
-
-        const tokenMatch = loginPageHtml.match(
-          /<input[^>]+type=["']hidden["'][^>]+name=["']([a-f0-9]{32})["'][^>]+value=["']1["'][^>]*>/i
-        );
-        const csrfTokenName = tokenMatch?.[1];
-
-        const returnMatch = loginPageHtml.match(
-          /<input[^>]+name=["']return["'][^>]+value=["']([^"']+)["'][^>]*>/i
-        );
-        const returnValue = returnMatch?.[1];
-
-        const formActionMatch = loginPageHtml.match(/<form[^>]+action=["']([^"']+)["'][^>]*>/i);
-        const formAction = formActionMatch?.[1]
-          ? new URL(formActionMatch[1], origin).toString()
-          : `${origin}/index.php?option=com_users&task=user.login`;
-
-        if (!csrfTokenName) {
-          console.warn('Token CSRF não encontrado na página de login.');
-        }
-
-        const params = new URLSearchParams();
-        params.set('username', resolvedCredentials.username);
-        params.set('password', resolvedCredentials.password);
-        params.set('option', 'com_users');
-        params.set('task', 'user.login');
-        if (returnValue) params.set('return', returnValue);
-        if (csrfTokenName) params.set(csrfTokenName, '1');
-
-        const loginRes = await fetchWithCookies(formAction, {
-          method: 'POST',
-          redirect: 'manual',
-          cookieJar,
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Origin': origin,
-            'Referer': loginUrl,
-          },
-          body: params.toString(),
-        });
-
-        await followRedirects(loginRes, cookieJar);
-      } catch (loginErr) {
-        console.warn('Login falhou (cert/timeout), continuando sem autenticação:', loginErr instanceof Error ? loginErr.message : loginErr);
-        // Continua sem autenticação – melhor retornar dados públicos do que falhar completamente
-      }
-    }
-
-    // Tenta buscar a página – HTTPS primeiro, HTTP como fallback
-    const fetchPage = async (pageUrl: string): Promise<Response> => {
-      const res = await fetchWithCookies(pageUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        cookieJar,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-        },
-      });
-      return followRedirects(res, cookieJar);
-    };
-
-    let finalResponse: Response;
-    try {
-      finalResponse = await fetchPage(url);
-    } catch (firstErr) {
-      console.warn('HTTPS falhou, tentando HTTP:', firstErr instanceof Error ? firstErr.message : firstErr);
-      const httpUrl = url.replace(/^https:/i, 'http:');
-      finalResponse = await fetchPage(httpUrl);
-    }
-
-    if (!finalResponse.ok) {
-      console.error('Erro ao buscar página:', finalResponse.status);
-      return new Response(
-        JSON.stringify({ 
-          success: false, 
-          error: `Erro ao acessar a página: ${finalResponse.status}` 
-        } as BGResponse),
-        { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    const html = await finalResponse.text();
-
-    // If login was attempted and we can access a non-login page now, treat as auth success.
-    if (attemptedAuth && !looksLikeLoginPage(html)) {
-      authSuccess = true;
-    }
-
-    // If we got redirected to /component/users login or the HTML looks like a login page, signal auth issue.
-    if (looksLikeLoginPage(html)) {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          items: [],
-          todayBG: null,
-          lastBG: null,
-          auth: { attempted: attemptedAuth, success: false },
-          error: attemptedAuth
-            ? 'Não foi possível autenticar (verifique usuário/senha).'
-            : 'A página exige login. Credenciais não configuradas.'
-        } as BGResponse),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    const items = extractBGItems(html, url);
-    
-    console.log(`Encontrados ${items.length} itens de BG`);
-
-    const resolvedTarget = (() => {
-      if (typeof targetDate === 'string' && targetDate.trim()) {
-        const parsed = parseDate(targetDate.trim());
-        if (parsed) {
-          parsed.setHours(0, 0, 0, 0);
-          return parsed;
-        }
-      }
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      return d;
-    })();
-
-    const todayBG = findBGForDate(items, resolvedTarget, includeAdit);
-    const lastBG = findLastBG(items, includeAdit);
+    const docs = await listDocsForMonth(mes);
+    const items = docs.map(docToItem);
+    console.log(`Gestor.Web: ${items.length} documentos em ${mes}`);
 
     const result: BGResponse = {
       success: true,
       items,
-      todayBG,
-      lastBG,
-      auth: { attempted: attemptedAuth, success: authSuccess }
+      todayBG: findBGForDate(items, target, includeAdit),
+      lastBG: findLastBG(items, includeAdit),
+      auth: { attempted: true, success: true },
     };
-
-    return new Response(
-      JSON.stringify(result),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    return json(result);
   } catch (error) {
-    console.error('Erro ao processar requisição:', error);
-    const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
-    
-    // Detect timeout/connection errors and return a friendlier response
-    const isTimeout = errorMessage.includes('aborted') || errorMessage.includes('AbortError');
-    const isCertError = errorMessage.includes('certificate') || errorMessage.includes('ssl') || errorMessage.includes('tls');
-    const isConnectionError = isTimeout || isCertError || errorMessage.includes('ECONNREFUSED') || errorMessage.includes('ENOTFOUND');
-    
-    if (isConnectionError) {
-      return new Response(
-        JSON.stringify({ 
-          success: false, 
-          siteOffline: true,
-          error: 'Site da PMPA temporariamente indisponível. Tente novamente mais tarde.' 
-        } as BGResponse & { siteOffline: boolean }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    const msg = error instanceof Error ? error.message : 'Erro desconhecido';
+    console.error('fetch-bg erro:', msg);
+    if (error instanceof AuthError) {
+      return json({ success: false, items: [], todayBG: null, lastBG: null, auth: { attempted: true, success: false }, error: msg }, 401);
     }
-    
-    return new Response(
-      JSON.stringify({ success: false, error: errorMessage } as BGResponse),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    const offline = /aborted|timed? ?out|certificate|ECONNREFUSED|ENOTFOUND|connection/i.test(msg);
+    if (offline) {
+      return json({ success: false, siteOffline: true, items: [], todayBG: null, lastBG: null, error: 'Gestor.Web temporariamente indisponível. Tente novamente mais tarde.' });
+    }
+    return json({ success: false, items: [], todayBG: null, lastBG: null, error: msg }, 500);
   }
 });

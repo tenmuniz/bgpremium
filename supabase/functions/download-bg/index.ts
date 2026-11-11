@@ -1,291 +1,100 @@
+// Baixa o PDF de um BG/Aditamento do Gestor.Web PMPA.
+// Recebe { url: "https://apiapoio.pm.pa.gov.br/boletins/bg/documentos/<id>/arquivo" } (o "link" devolvido por fetch-bg).
+import { crypto as stdCrypto } from "https://deno.land/std@0.224.0/crypto/mod.ts";
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  // allow client to read filename/content-type
   'Access-Control-Expose-Headers': 'Content-Disposition, Content-Type',
 };
 
-interface BGCredentials {
-  username: string;
-  password: string;
+const API_BASE = 'https://apiapoio.pm.pa.gov.br';
+const DOC_URL_RE = /^https:\/\/apiapoio\.pm\.pa\.gov\.br\/boletins\/(bg|bgr|bar)\/documentos\/(\d+)\/arquivo$/i;
+
+class AuthError extends Error {}
+
+let cachedToken: { token: string; exp: number } | null = null;
+
+const md5Hex = async (text: string) => {
+  const buf = await stdCrypto.subtle.digest('MD5', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const decodeJwtExp = (token: string): number => {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return Number(payload.exp) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+async function gestorLogin(): Promise<string> {
+  const now = Date.now() / 1000;
+  if (cachedToken && cachedToken.exp - now > 600) return cachedToken.token;
+
+  const cpf = (Deno.env.get('GESTORWEB_CPF') ?? '').replace(/\D/g, '');
+  const senhaMd5 = (Deno.env.get('GESTORWEB_SENHA_MD5') ?? '').trim().toLowerCase();
+  const senha = Deno.env.get('GESTORWEB_SENHA') ?? '';
+  if (cpf.length !== 11 || (!senhaMd5 && !senha)) {
+    throw new AuthError('Credenciais do Gestor.Web não configuradas (GESTORWEB_CPF e GESTORWEB_SENHA).');
+  }
+
+  const res = await fetch(`${API_BASE}/api/v1/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ cpf, senha: senhaMd5 || (await md5Hex(senha)) }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.token) {
+    throw new AuthError(`Login no Gestor.Web falhou (HTTP ${res.status}): ${data?.error ?? data?.message ?? 'sem token'}`);
+  }
+  cachedToken = { token: data.token, exp: decodeJwtExp(data.token) };
+  return data.token;
 }
 
-const getDefaultCredentials = (): BGCredentials | null => {
-  const username = Deno.env.get('BG_DEFAULT_USERNAME') ?? '';
-  const password = Deno.env.get('BG_DEFAULT_PASSWORD') ?? '';
-  if (!username.trim() || !password) return null;
-  return { username: username.trim(), password };
-};
-
-const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36';
-
-const looksLikeLoginPage = (html: string) =>
-  /name=["']password["']|option\s*=\s*com_users|task\s*=\s*user\.login/i.test(html);
-
-const getSetCookie = (res: Response): string[] => {
-  // Deno may expose getSetCookie(); fallback to single header.
-  const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-  const multi = anyHeaders.getSetCookie?.();
-  if (multi?.length) return multi;
-  const single = res.headers.get('set-cookie');
-  return single ? [single] : [];
-};
-
-const mergeCookies = (cookieJar: Map<string, string>, setCookieHeaders: string[]) => {
-  for (const raw of setCookieHeaders) {
-    const first = raw.split(';')[0]?.trim();
-    if (!first) continue;
-    const eq = first.indexOf('=');
-    if (eq <= 0) continue;
-    const name = first.slice(0, eq).trim();
-    const value = first.slice(eq + 1).trim();
-    if (!name) continue;
-    cookieJar.set(name, value);
-  }
-};
-
-const cookieHeader = (cookieJar: Map<string, string>) =>
-  Array.from(cookieJar.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
-
-const fetchWithCookies = async (
-  input: string,
-  init: RequestInit & { cookieJar: Map<string, string> }
-): Promise<Response> => {
-  const { cookieJar, ...rest } = init;
-  const headers = new Headers(rest.headers ?? undefined);
-  const cookie = cookieHeader(cookieJar);
-  if (cookie) headers.set('Cookie', cookie);
-
-  const res = await fetch(input, { ...rest, headers });
-  mergeCookies(cookieJar, getSetCookie(res));
-  return res;
-};
-
-const followRedirects = async (
-  res: Response,
-  cookieJar: Map<string, string>,
-  origin: string,
-  max = 6
-): Promise<Response> => {
-  let current = res;
-  let i = 0;
-  while (i < max && [301, 302, 303, 307, 308].includes(current.status)) {
-    const location = current.headers.get('location');
-    if (!location) break;
-    const nextUrl = new URL(location, origin).toString();
-    current = await fetchWithCookies(nextUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      cookieJar,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      },
-    });
-    i++;
-  }
-  return current;
-};
-
-const attemptJoomlaLogin = async (origin: string, cookieJar: Map<string, string>, credentials: BGCredentials) => {
-  const loginUrl = `${origin}/component/users/?view=login&Itemid=437`;
-
-  const loginPageRes = await fetchWithCookies(loginUrl, {
-    method: 'GET',
-    redirect: 'manual',
-    cookieJar,
-    headers: {
-      'User-Agent': USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-      'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-    },
-  });
-  const loginPageHtml = await loginPageRes.text();
-
-  const tokenMatch = loginPageHtml.match(
-    /<input[^>]+type=["']hidden["'][^>]+name=["']([a-f0-9]{32})["'][^>]+value=["']1["'][^>]*>/i
-  );
-  const csrfTokenName = tokenMatch?.[1];
-
-  const returnMatch = loginPageHtml.match(/<input[^>]+name=["']return["'][^>]+value=["']([^"']+)["'][^>]*>/i);
-  const returnValue = returnMatch?.[1];
-
-  const formActionMatch = loginPageHtml.match(/<form[^>]+action=["']([^"']+)["'][^>]*>/i);
-  const formAction = formActionMatch?.[1]
-    ? new URL(formActionMatch[1], origin).toString()
-    : `${origin}/index.php?option=com_users&task=user.login`;
-
-  const params = new URLSearchParams();
-  params.set('username', credentials.username);
-  params.set('password', credentials.password);
-  params.set('option', 'com_users');
-  params.set('task', 'user.login');
-  if (returnValue) params.set('return', returnValue);
-  if (csrfTokenName) params.set(csrfTokenName, '1');
-
-  const loginRes = await fetchWithCookies(formAction, {
-    method: 'POST',
-    redirect: 'manual',
-    cookieJar,
-    headers: {
-      'User-Agent': USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-      'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Origin: origin,
-      Referer: loginUrl,
-    },
-    body: params.toString(),
-  });
-
-  await followRedirects(loginRes, cookieJar, origin);
-};
-
-const extractDownloadForm = (html: string, origin: string, pageUrl: string) => {
-  // Find a form that likely triggers a download.
-  const forms = [...html.matchAll(/<form[^>]*>([\s\S]*?)<\/form>/gi)];
-  const pick = forms
-    .map((m) => m[0])
-    .find((f) => /download|baixar|jdownloads|task|FormData/i.test(f));
-
-  const formHtml = pick ?? null;
-  if (!formHtml) return null;
-
-  const actionMatch = formHtml.match(/action=["']([^"']+)["']/i);
-  const methodMatch = formHtml.match(/method=["']([^"']+)["']/i);
-  const actionRaw = actionMatch?.[1] ?? pageUrl;
-  const action = new URL(actionRaw, origin).toString();
-  const method = (methodMatch?.[1] ?? 'POST').toUpperCase();
-
-  const inputs = [...formHtml.matchAll(/<input[^>]+>/gi)];
-  const params = new URLSearchParams();
-
-  for (const input of inputs) {
-    const tag = input[0];
-    const name = tag.match(/name=["']([^"']+)["']/i)?.[1];
-    if (!name) continue;
-    const value = tag.match(/value=["']([^"']*)["']/i)?.[1] ?? '';
-    params.set(name, value);
-  }
-
-  return { action, method, params };
-};
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
+  if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
-    const { url, credentials } = (await req.json()) as {
-      url?: string;
-      credentials?: BGCredentials;
+    const { url } = (await req.json().catch(() => ({}))) as { url?: string };
+    const match = String(url ?? '').trim().match(DOC_URL_RE);
+    if (!match) {
+      return json({ error: 'Link de documento inválido. Atualize a lista de BGs e tente novamente.' }, 400);
+    }
+
+    const fetchPdf = async (token: string) =>
+      fetch(url!.trim(), {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf,*/*' },
+        signal: AbortSignal.timeout(60000),
+      });
+
+    let res = await fetchPdf(await gestorLogin());
+    if (res.status === 401) {
+      cachedToken = null;
+      res = await fetchPdf(await gestorLogin());
+    }
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return json({ error: `Erro ao baixar arquivo: HTTP ${res.status}`, details: txt.slice(0, 300) }, 502);
+    }
+
+    const headers: Record<string, string> = {
+      ...corsHeaders,
+      'Content-Type': res.headers.get('content-type') ?? 'application/pdf',
     };
+    const cd = res.headers.get('content-disposition');
+    if (cd) headers['Content-Disposition'] = cd; // sem CD, quem chama usa o título como nome do arquivo
 
-    if (!url) {
-      return new Response(JSON.stringify({ error: 'URL é obrigatória' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const targetUrl = new URL(url);
-    const origin = `${targetUrl.protocol}//${targetUrl.host}`;
-    const cookieJar = new Map<string, string>();
-
-    const fallbackCredentials = getDefaultCredentials();
-    const resolvedCredentials =
-      credentials?.username && credentials?.password ? credentials : fallbackCredentials ?? undefined;
-
-    if (resolvedCredentials?.username && resolvedCredentials?.password) {
-      await attemptJoomlaLogin(origin, cookieJar, resolvedCredentials);
-    }
-
-    // Load the file-page HTML (with cookies) – may require login.
-    const pageRes = await fetchWithCookies(url, {
-      method: 'GET',
-      redirect: 'manual',
-      cookieJar,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      },
-    });
-
-    const finalPageRes = await followRedirects(pageRes, cookieJar, origin);
-    if (!finalPageRes.ok) {
-      return new Response(JSON.stringify({ error: `Erro ao acessar página: ${finalPageRes.status}` }), {
-        status: 502,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const html = await finalPageRes.text();
-    if (looksLikeLoginPage(html)) {
-      return new Response(
-        JSON.stringify({
-          error: resolvedCredentials?.username
-            ? 'Não foi possível autenticar (verifique usuário/senha).'
-            : 'A página exige login. Credenciais não configuradas.',
-        }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    const downloadForm = extractDownloadForm(html, origin, url);
-    if (!downloadForm) {
-      return new Response(JSON.stringify({ error: 'Formulário de download não encontrado.' }), {
-        status: 422,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Perform the POST that actually returns the file.
-    const downloadRes = await fetchWithCookies(downloadForm.action, {
-      method: downloadForm.method,
-      redirect: 'manual',
-      cookieJar,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/pdf,application/octet-stream,*/*',
-        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Origin: origin,
-        Referer: url,
-      },
-      body: downloadForm.params.toString(),
-    });
-
-    const finalDownloadRes = await followRedirects(downloadRes, cookieJar, origin);
-    if (!finalDownloadRes.ok) {
-      const txt = await finalDownloadRes.text();
-      return new Response(JSON.stringify({ error: `Erro ao baixar arquivo: ${finalDownloadRes.status}`, details: txt }), {
-        status: 502,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const contentType = finalDownloadRes.headers.get('content-type') ?? 'application/octet-stream';
-    const contentDisposition = finalDownloadRes.headers.get('content-disposition') ?? 'attachment';
-
-    return new Response(finalDownloadRes.body, {
-      status: 200,
-      headers: {
-        ...corsHeaders,
-        'Content-Type': contentType,
-        'Content-Disposition': contentDisposition,
-      },
-    });
+    return new Response(res.body, { status: 200, headers });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro desconhecido';
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    console.error('download-bg erro:', message);
+    return json({ error: message }, error instanceof AuthError ? 401 : 500);
   }
 });

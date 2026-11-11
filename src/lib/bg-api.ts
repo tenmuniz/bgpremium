@@ -41,7 +41,8 @@ const MONTH_SLUGS = [
 ] as const;
 
 /**
- * Monta a URL da categoria do mês no site da PMPA.
+ * (Legado) URL da categoria no site antigo da PMPA. Hoje a fonte é o Gestor.Web:
+ * a edge function fetch-bg ignora esta URL e usa só o mês da data consultada.
  * Os IDs do Joomla NÃO são sequenciais — a PMPA cria categorias com saltos.
  * Mantemos um mapa explícito por (ano, mês) para os meses já conhecidos.
  */
