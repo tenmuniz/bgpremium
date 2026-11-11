@@ -15,6 +15,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
+import { ScheduleSettings } from '@/components/ScheduleSettings';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -191,6 +192,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         </DialogHeader>
 
         <div className="space-y-4 py-4">
+          <ScheduleSettings open={open} />
           <div className="rounded-lg border border-border/60 p-4 space-y-3">
             <Tabs value={tab} onValueChange={(v) => { setTab(v as 'contact' | 'group'); setNewTarget(''); }}>
               <TabsList className="grid w-full grid-cols-2">

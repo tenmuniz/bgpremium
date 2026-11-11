@@ -248,10 +248,12 @@ async function sendPush(
 
 const DOC_PREFIX = "doc:";
 const NIGHT_PREFIX = "noite:"; // marca que o BG daquela noite já foi enviado
-// Janela noturna (horário de Brasília): das 19h até 03h da madrugada seguinte.
-// O cron roda a cada 5 min; fora da janela, ou depois que o BG da noite já foi
-// enviado, a função retorna sem acessar o Gestor.Web.
-const START_HOUR = 19;
+// Janela noturna (horário de Brasília): do "start_hour" da tela de
+// configurações (bg_check_settings, padrão 19h) até 03h da madrugada seguinte,
+// porque o BG às vezes sai depois da meia-noite. O intervalo do cron também
+// vem dessa tela. Fora da janela, ou depois que o BG da noite já foi enviado,
+// a função retorna sem acessar o Gestor.Web.
+const DEFAULT_START_HOUR = 19;
 const END_HOUR_NEXT_DAY = 3; // exclusivo (para às 03:00)
 const SKIP_WEEKDAYS = [6, 0]; // noites de sábado e domingo (não sai BG)
 const AFTER_BG_GRACE_MIN = 30; // continua sondando por aditamentos após o BG
@@ -273,6 +275,10 @@ const json = (data: unknown, status = 200) =>
   });
 
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+
+const MONTHS_FMT = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
+const formatDateBR = (d: Date) =>
+  `${String(d.getDate()).padStart(2, "0")} ${MONTHS_FMT[d.getMonth()]} ${d.getFullYear()}`;
 
 async function fetchMonth(mes: string): Promise<Item[]> {
   const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/fetch-bg`, {
@@ -316,11 +322,19 @@ Deno.serve(async (req) => {
     const nightStart = new Date(brasilia);
     if (hour < END_HOUR_NEXT_DAY) nightStart.setDate(nightStart.getDate() - 1);
     const nightKey = `${NIGHT_PREFIX}${nightStart.getFullYear()}-${String(nightStart.getMonth() + 1).padStart(2, "0")}-${String(nightStart.getDate()).padStart(2, "0")}`;
+    const nightLabel = formatDateBR(nightStart); // ex.: "11 NOV 2026" (usado em bg_check_settings.completed_date)
+
+    const { data: cfg } = await supabase
+      .from("bg_check_settings")
+      .select("start_hour")
+      .eq("id", 1)
+      .maybeSingle();
+    const startHour = Number.isInteger(cfg?.start_hour) ? cfg!.start_hour as number : DEFAULT_START_HOUR;
 
     if (!force) {
-      const inWindow = hour >= START_HOUR || hour < END_HOUR_NEXT_DAY;
+      const inWindow = hour >= startHour || hour < END_HOUR_NEXT_DAY;
       if (!inWindow) {
-        return json({ skipped: true, reason: `Fora da janela (${START_HOUR}h–0${END_HOUR_NEXT_DAY}h)` });
+        return json({ skipped: true, reason: `Fora da janela (${startHour}h–0${END_HOUR_NEXT_DAY}h)` });
       }
       if (SKIP_WEEKDAYS.includes(nightStart.getDay())) {
         return json({ skipped: true, reason: "Fim de semana (sem BG)" });
@@ -448,12 +462,13 @@ Deno.serve(async (req) => {
       }
 
       const sent = typeof waBody.sent === "number" ? waBody.sent : 0;
-      const noRecipients = waBody.skipped === true && /destinat/i.test(String(waBody.reason ?? ""));
       whatsappTotal += sent;
 
-      // Só marca como enviado se o WhatsApp entregou (ou não há destinatários);
-      // caso contrário tenta de novo na próxima verificação.
-      if (sent > 0 || noRecipients) {
+      // send-bg-whatsapp é idempotente por arquivo/destinatário e devolve
+      // complete=true quando todos os arquivos chegaram a todos os destinatários
+      // (ou não há destinatários). Se ficou incompleto, a próxima verificação
+      // retoma só o que faltou.
+      if (waBody.complete === true) {
         await markSeen(list.map((it) => it.id), sent + pushSent);
         if (list.some((it) => !it.isAdit)) deliveredMainBG = true;
       } else {
@@ -469,6 +484,11 @@ Deno.serve(async (req) => {
         { bg_date: nightKey, sent_count: whatsappTotal + pushSent },
         { onConflict: "bg_date", ignoreDuplicates: true },
       );
+      // Mantém a tela de configurações informada ("envios de hoje concluídos")
+      await supabase
+        .from("bg_check_settings")
+        .update({ completed_date: nightLabel, updated_at: new Date().toISOString() })
+        .eq("id", 1);
     }
 
     return json({
