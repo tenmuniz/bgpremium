@@ -231,6 +231,19 @@ const json = (data: unknown, status = 200) =>
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
 const MONTHS_FMT = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
+// Chave estável de um documento, independente do id e do formato do título:
+// "06 NOV 2026|203|BG" ou "06 NOV 2026|203|A:DGEC"
+const KEY_PREFIX = "key:";
+function docKey(it: Item): string {
+  const norm = (s: string) =>
+    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const number = String(it.number ?? "").replace(/\D/g, "") || norm(it.title).slice(0, 20);
+  if (!it.isAdit) return `${KEY_PREFIX}${it.date}|${number}|BG`;
+  const parts = it.title.split(/\s[-—–]\s/);
+  const suffix = parts.length > 1 ? norm(parts[parts.length - 1]) : norm(it.title);
+  return `${KEY_PREFIX}${it.date}|${number}|A:${suffix}`;
+}
+
 const formatDateBR = (d: Date) =>
   `${String(d.getDate()).padStart(2, "0")} ${MONTHS_FMT[d.getMonth()]} ${d.getFullYear()}`;
 
@@ -306,26 +319,30 @@ Deno.serve(async (req) => {
     const { data: seenRows, error: seenErr } = await supabase
       .from("notification_log")
       .select("bg_date")
-      .like("bg_date", `${DOC_PREFIX}%`);
+      .or(`bg_date.like.${DOC_PREFIX}%,bg_date.like.${KEY_PREFIX}%`);
     if (seenErr) throw new Error(`notification_log: ${seenErr.message}`);
     const seen = new Set((seenRows ?? []).map((r: { bg_date: string }) => r.bg_date));
+    const isSeen = (it: Item) => seen.has(`${DOC_PREFIX}${it.id}`) || seen.has(docKey(it));
 
-    const markSeen = async (ids: number[], sentCount: number) => {
-      if (ids.length === 0) return;
-      const { error } = await supabase.from("notification_log").upsert(
-        ids.map((id) => ({ bg_date: `${DOC_PREFIX}${id}`, sent_count: sentCount })),
-        { onConflict: "bg_date", ignoreDuplicates: true },
-      );
+    // Registra pelo id E por uma chave estável (data + nº do BG + aditamento),
+    // porque o Gestor às vezes reimporta o mesmo BG com outro id e outro título.
+    const markSeen = async (list: Item[], sentCount: number) => {
+      if (list.length === 0) return;
+      const rows = list.flatMap((it) => [
+        { bg_date: `${DOC_PREFIX}${it.id}`, sent_count: sentCount },
+        { bg_date: docKey(it), sent_count: sentCount },
+      ]);
+      const { error } = await supabase.from("notification_log").upsert(rows, {
+        onConflict: "bg_date",
+        ignoreDuplicates: true,
+      });
       if (error) console.error("Falha ao registrar documentos:", error.message);
     };
 
     // Primeira execução com o Gestor.Web: registra o que já existe sem enviar
     // (evita disparar todo o acervo do mês no WhatsApp).
     if (seen.size === 0) {
-      await markSeen(
-        items.map((it) => it.id),
-        0,
-      );
+      await markSeen(items, 0);
       return json({
         seeded: true,
         registered: items.length,
@@ -333,13 +350,28 @@ Deno.serve(async (req) => {
       });
     }
 
-    const newItems = items
-      .filter((it) => !seen.has(`${DOC_PREFIX}${it.id}`))
+    // Só envia o BG da noite atual (data do documento = data da noite).
+    // BGs de dias anteriores postados com atraso, ou reimportados pelo Gestor,
+    // são apenas registrados, sem envio.
+    const unseen = items.filter((it) => !isSeen(it));
+    const stale = unseen.filter((it) => it.date !== nightLabel);
+    if (stale.length > 0) {
+      await markSeen(stale, 0);
+      console.log("Ignorados (data diferente da noite atual):", stale.map((it) => it.title));
+    }
+
+    const newItems = unseen
+      .filter((it) => it.date === nightLabel)
       .sort((a, b) => a.id - b.id)
       .slice(0, MAX_DOCS_PER_RUN);
 
     if (newItems.length === 0) {
-      return json({ skipped: true, reason: "Nenhum BG novo", checked: items.length });
+      return json({
+        skipped: true,
+        reason: `Nenhum BG novo de ${nightLabel}`,
+        checked: items.length,
+        ignoredOld: stale.length,
+      });
     }
 
     // Agrupa por data do documento (BG + aditamentos do mesmo dia juntos)
@@ -419,10 +451,7 @@ Deno.serve(async (req) => {
       // (ou não há destinatários). Se ficou incompleto, a próxima verificação
       // retoma só o que faltou.
       if (waBody.complete === true) {
-        await markSeen(
-          list.map((it) => it.id),
-          sent + pushSent,
-        );
+        await markSeen(list, sent + pushSent);
         if (list.some((it) => !it.isAdit)) deliveredMainBG = true;
       } else {
         console.error("WhatsApp não entregou; nova tentativa na próxima execução", { bgDate, status, waBody });
