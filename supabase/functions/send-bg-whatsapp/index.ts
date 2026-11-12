@@ -156,12 +156,21 @@ Deno.serve(async (req) => {
     }
 
     // 1. Destinatários ativos
-    const { data: recipients, error: recErr } = await supabase
+    const { data: allRecipients, error: recErr } = await supabase
       .from("whatsapp_recipients")
       .select("id, name, phone, active, kind")
       .eq("active", true)
       .order("created_at", { ascending: true });
     if (recErr) throw recErr;
+
+    // Modo teste: { onlyPhone: "<número cadastrado>" } envia só para esse destinatário
+    const onlyPhone = String(body.onlyPhone ?? "").replace(/\D/g, "");
+    const recipients = onlyPhone
+      ? (allRecipients ?? []).filter((r) => String(r.phone ?? "").replace(/\D/g, "").endsWith(onlyPhone))
+      : allRecipients;
+    if (onlyPhone && !recipients?.length) {
+      return json({ error: "onlyPhone não corresponde a nenhum destinatário ativo" }, 400);
+    }
 
     if (!recipients?.length) {
       return json({ skipped: true, complete: true, reason: "Nenhum destinatário ativo", sent: 0 });
