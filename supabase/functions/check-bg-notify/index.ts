@@ -1,4 +1,4 @@
-// v2 Gestor.Web
+// v2 Gestor.Web v3
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -236,7 +236,11 @@ const MONTHS_FMT = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET
 const KEY_PREFIX = "key:";
 function docKey(it: Item): string {
   const norm = (s: string) =>
-    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    s
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
   const number = String(it.number ?? "").replace(/\D/g, "") || norm(it.title).slice(0, 20);
   if (!it.isAdit) return `${KEY_PREFIX}${it.date}|${number}|BG`;
   const parts = it.title.split(/\s[-—–]\s/);
@@ -357,7 +361,10 @@ Deno.serve(async (req) => {
     const stale = unseen.filter((it) => it.date !== nightLabel);
     if (stale.length > 0) {
       await markSeen(stale, 0);
-      console.log("Ignorados (data diferente da noite atual):", stale.map((it) => it.title));
+      console.log(
+        "Ignorados (data diferente da noite atual):",
+        stale.map((it) => it.title),
+      );
     }
 
     const newItems = unseen
