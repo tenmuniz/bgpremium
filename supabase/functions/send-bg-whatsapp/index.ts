@@ -1,9 +1,9 @@
+// v2 onlyPhone
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
 const json = (data: unknown, status = 200) =>
@@ -14,11 +14,8 @@ const json = (data: unknown, status = 200) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const fetchWithTimeout = (
-  input: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> => fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+const fetchWithTimeout = (input: string, init: RequestInit, timeoutMs: number): Promise<Response> =>
+  fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 
 const getEvolutionError = async (res: Response): Promise<string> => {
   const text = await res.text().catch(() => "");
@@ -40,7 +37,6 @@ const getEvolutionError = async (res: Response): Promise<string> => {
 
 const isInvalidGroupMembership = (message?: string) =>
   Boolean(message?.toLowerCase().includes("not participating in that group"));
-
 
 const blobToBase64 = (buf: ArrayBuffer): string => {
   const bytes = new Uint8Array(buf);
@@ -66,19 +62,19 @@ interface PreparedFile {
   base64: string;
 }
 
-const prepareFile = async (
-  item: SendItem,
-  supabaseUrl: string,
-  serviceKey: string,
-): Promise<PreparedFile> => {
-  const dlRes = await fetchWithTimeout(`${supabaseUrl}/functions/v1/download-bg`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${serviceKey}`,
+const prepareFile = async (item: SendItem, supabaseUrl: string, serviceKey: string): Promise<PreparedFile> => {
+  const dlRes = await fetchWithTimeout(
+    `${supabaseUrl}/functions/v1/download-bg`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({ url: item.url }),
     },
-    body: JSON.stringify({ url: item.url }),
-  }, 60_000);
+    60_000,
+  );
 
   if (!dlRes.ok) {
     const errTxt = await dlRes.text().catch(() => "");
@@ -87,10 +83,17 @@ const prepareFile = async (
 
   const cd = dlRes.headers.get("content-disposition") ?? "";
   const filenameStar = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-  const filenameRaw = cd.match(/filename=([^;]+)/i)?.[1]?.replace(/"/g, "").trim();
+  const filenameRaw = cd
+    .match(/filename=([^;]+)/i)?.[1]
+    ?.replace(/"/g, "")
+    .trim();
   let docName = "BG.pdf";
   if (filenameStar) {
-    try { docName = decodeURIComponent(filenameStar); } catch { docName = filenameStar; }
+    try {
+      docName = decodeURIComponent(filenameStar);
+    } catch {
+      docName = filenameStar;
+    }
   } else if (filenameRaw) {
     docName = filenameRaw;
   } else {
@@ -136,19 +139,23 @@ Deno.serve(async (req) => {
     let items: SendItem[] = [];
 
     if (Array.isArray(body.items) && body.items.length > 0) {
-      items = body.items.map((it: any) => ({
-        url: String(it.url ?? ""),
-        title: String(it.title ?? "Boletim Geral"),
-        isAdit: Boolean(it.isAdit),
-        number: it.number ?? null,
-      })).filter((it: SendItem) => it.url);
+      items = body.items
+        .map((it: any) => ({
+          url: String(it.url ?? ""),
+          title: String(it.title ?? "Boletim Geral"),
+          isAdit: Boolean(it.isAdit),
+          number: it.number ?? null,
+        }))
+        .filter((it: SendItem) => it.url);
     } else if (body.bgUrl) {
-      items = [{
-        url: String(body.bgUrl),
-        title: String(body.bgTitle ?? "Boletim Geral"),
-        isAdit: false,
-        number: null,
-      }];
+      items = [
+        {
+          url: String(body.bgUrl),
+          title: String(body.bgTitle ?? "Boletim Geral"),
+          isAdit: false,
+          number: null,
+        },
+      ];
     }
 
     if (items.length === 0) {
@@ -166,7 +173,11 @@ Deno.serve(async (req) => {
     // Modo teste: { onlyPhone: "<número cadastrado>" } envia só para esse destinatário
     const onlyPhone = String(body.onlyPhone ?? "").replace(/\D/g, "");
     const recipients = onlyPhone
-      ? (allRecipients ?? []).filter((r) => String(r.phone ?? "").replace(/\D/g, "").endsWith(onlyPhone))
+      ? (allRecipients ?? []).filter((r) =>
+          String(r.phone ?? "")
+            .replace(/\D/g, "")
+            .endsWith(onlyPhone),
+        )
       : allRecipients;
     if (onlyPhone && !recipients?.length) {
       return json({ error: "onlyPhone não corresponde a nenhum destinatário ativo" }, 400);
@@ -191,7 +202,7 @@ Deno.serve(async (req) => {
     }
 
     // 3. Pares (destinatário x arquivo) que ainda faltam
-    const pendingPairs: Array<{ recipient: typeof recipients[number]; item: SendItem }> = [];
+    const pendingPairs: Array<{ recipient: (typeof recipients)[number]; item: SendItem }> = [];
     for (const r of recipients) {
       for (const item of items) {
         if (!alreadySent.has(`${r.phone}|${item.title}`)) {
@@ -260,28 +271,31 @@ Deno.serve(async (req) => {
       if (!file) continue; // download falhou; tenta na próxima execução
 
       const idx = titleIndex.get(pair.item.title) ?? 0;
-      const caption = total > 1
-        ? `📋 BG ${bgDate} (${idx + 1}/${total}): ${file.title}`
-        : `📋 Novo BG: ${file.title} – ${bgDate}`;
+      const caption =
+        total > 1 ? `📋 BG ${bgDate} (${idx + 1}/${total}): ${file.title}` : `📋 Novo BG: ${file.title} – ${bgDate}`;
 
       let ok = false;
       let errMsg: string | undefined;
       try {
-        const res = await fetchWithTimeout(`${wapiUrl}/send/media`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            token: wapiToken,
+        const res = await fetchWithTimeout(
+          `${wapiUrl}/send/media`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              token: wapiToken,
+            },
+            body: JSON.stringify({
+              number: r.phone,
+              type: "document",
+              file: file.base64,
+              docName: file.docName,
+              text: caption,
+              instance: instanceName,
+            }),
           },
-          body: JSON.stringify({
-            number: r.phone,
-            type: "document",
-            file: file.base64,
-            docName: file.docName,
-            text: caption,
-            instance: instanceName,
-          }),
-        }, 30_000);
+          30_000,
+        );
 
         ok = res.ok;
         if (!ok) errMsg = await getEvolutionError(res);
@@ -319,27 +333,31 @@ Deno.serve(async (req) => {
     const success = sent > 0;
     const onlyInvalidRecipients = sent === 0 && failed === 0 && skippedInvalid > 0;
 
-    return json({
-      success,
-      complete,
-      pending: Math.max(pending, 0),
-      timedOut,
-      sent,
-      failed,
-      skippedInvalid,
-      skipped: onlyInvalidRecipients,
-      reason: onlyInvalidRecipients ? "Grupo inválido: a instância não participa desse grupo. O destinatário não foi desmarcado." : undefined,
-      files: preparedByTitle.size,
-      downloadFailed: downloadErrors.length,
-      downloadErrors,
-      recipients: recipients.length,
-      total: items.length * recipients.length,
-      results,
-    }, success || onlyInvalidRecipients ? 200 : 502);
+    return json(
+      {
+        success,
+        complete,
+        pending: Math.max(pending, 0),
+        timedOut,
+        sent,
+        failed,
+        skippedInvalid,
+        skipped: onlyInvalidRecipients,
+        reason: onlyInvalidRecipients
+          ? "Grupo inválido: a instância não participa desse grupo. O destinatário não foi desmarcado."
+          : undefined,
+        files: preparedByTitle.size,
+        downloadFailed: downloadErrors.length,
+        downloadErrors,
+        recipients: recipients.length,
+        total: items.length * recipients.length,
+        results,
+      },
+      success || onlyInvalidRecipients ? 200 : 502,
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("send-bg-whatsapp error:", msg);
     return json({ error: msg }, 500);
   }
 });
-
