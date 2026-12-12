@@ -14,6 +14,34 @@ export type Database = {
   }
   public: {
     Tables: {
+      bg_check_settings: {
+        Row: {
+          completed_date: string | null
+          end_hour: number
+          id: number
+          interval_minutes: number
+          start_hour: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          completed_date?: string | null
+          end_hour?: number
+          id?: number
+          interval_minutes?: number
+          start_hour?: number
+          updated_at?: string
+        }
+        Update: {
+          completed_date?: string | null
+          end_hour?: number
+          id?: number
+          interval_minutes?: number
+          start_hour?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       notification_log: {
         Row: {
           bg_date: string
@@ -21,6 +49,7 @@ export type Database = {
           notified_at: string | null
           sent_count: number | null
         }
+        ComputedFields: never
         Insert: {
           bg_date: string
           id?: string
@@ -43,6 +72,7 @@ export type Database = {
           id: string
           p256dh: string
         }
+        ComputedFields: never
         Insert: {
           auth: string
           created_at?: string | null
@@ -66,6 +96,7 @@ export type Database = {
           private_key: string
           public_key: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: number
@@ -89,6 +120,7 @@ export type Database = {
           name: string
           phone: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           created_at?: string
@@ -118,6 +150,7 @@ export type Database = {
           sent_at: string
           success: boolean
         }
+        ComputedFields: never
         Insert: {
           bg_date: string
           bg_title?: string | null
@@ -145,7 +178,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      apply_bg_check_schedule: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
     }
     Enums: {
       [_ in never]: never
