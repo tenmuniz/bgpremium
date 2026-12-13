@@ -14,7 +14,7 @@ function base64urlEncode(buf: Uint8Array): string {
   return btoa(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function base64urlDecode(str: string): Uint8Array {
+function base64urlDecode(str: string): Uint8Array<ArrayBuffer> {
   const padded = str.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
@@ -22,7 +22,7 @@ function base64urlDecode(str: string): Uint8Array {
   return bytes;
 }
 
-function concatBuffers(...bufs: Uint8Array[]): Uint8Array {
+function concatBuffers(...bufs: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const len = bufs.reduce((s, b) => s + b.length, 0);
   const out = new Uint8Array(len);
   let offset = 0;
@@ -66,7 +66,7 @@ async function encryptPayload(
   plaintext: string,
   subscriberP256dh: string,
   subscriberAuth: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const subscriberPubRaw = base64urlDecode(subscriberP256dh);
   const authSecret = base64urlDecode(subscriberAuth);
 

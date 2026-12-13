@@ -13,7 +13,7 @@ function base64urlEncode(buf: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function base64urlDecode(str: string): Uint8Array {
+function base64urlDecode(str: string): Uint8Array<ArrayBuffer> {
   const padded = str.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
@@ -21,7 +21,7 @@ function base64urlDecode(str: string): Uint8Array {
   return bytes;
 }
 
-function concatBuffers(...bufs: Uint8Array[]): Uint8Array {
+function concatBuffers(...bufs: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const len = bufs.reduce((s, b) => s + b.length, 0);
   const out = new Uint8Array(len);
   let offset = 0;
@@ -39,7 +39,7 @@ async function createVapidJwt(endpoint: string, privateKeyJwk: JsonWebKey, subje
   return `${header}.${payload}.${base64urlEncode(new Uint8Array(sigBuf))}`;
 }
 
-async function encryptPayload(plaintext: string, subscriberP256dh: string, subscriberAuth: string): Promise<Uint8Array> {
+async function encryptPayload(plaintext: string, subscriberP256dh: string, subscriberAuth: string): Promise<Uint8Array<ArrayBuffer>> {
   const subscriberPubRaw = base64urlDecode(subscriberP256dh);
   const authSecret = base64urlDecode(subscriberAuth);
   const localKeyPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
@@ -88,7 +88,7 @@ async function sendTestPush(
 }
 
 async function getOrCreateVapidKeys(
-  supabase: ReturnType<typeof createClient>
+  supabase: ReturnType<typeof createClient<VapidDatabase>>
 ): Promise<{ publicKey: string; privateKeyJwk: string }> {
   const { data } = await supabase
     .from("vapid_keys")
@@ -123,6 +123,19 @@ async function getOrCreateVapidKeys(
 }
 
 // ── handler ──────────────────────────────────────────────────────────
+type VapidDatabase = {
+  public: {
+    Tables: {
+      vapid_keys: {
+        Row: { id: number; public_key: string; private_key: string };
+        Insert: { id: number; public_key: string; private_key: string };
+        Update: { id?: number; public_key?: string; private_key?: string };
+        Relationships: [];
+      };
+    };
+  };
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -138,7 +151,7 @@ Deno.serve(async (req) => {
     const action: string = body.action;
 
     if (action === "get-key") {
-      const { publicKey } = await getOrCreateVapidKeys(supabase);
+      const { publicKey } = await getOrCreateVapidKeys(createClient<VapidDatabase>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!));
       return new Response(JSON.stringify({ publicKey }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -194,7 +207,7 @@ Deno.serve(async (req) => {
         );
       }
 
-      const { publicKey, privateKeyJwk } = await getOrCreateVapidKeys(supabase);
+      const { publicKey, privateKeyJwk } = await getOrCreateVapidKeys(createClient<VapidDatabase>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!));
       const vapidPrivateKey = JSON.parse(privateKeyJwk);
 
       const payload = JSON.stringify({
