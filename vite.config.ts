@@ -4,8 +4,13 @@ import path from "path";
 import { componentTagger } from "lovable-tagger";
 import { VitePWA } from "vite-plugin-pwa";
 
+// GitHub Pages serve o site numa subpasta (ex.: /bgpremium/). Fora dele o app
+// continua na raiz. Definido pelo workflow de deploy.
+const base = process.env.VITE_BASE_PATH || "/";
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
+  base,
   server: {
     host: "::",
     port: 8080,
@@ -32,16 +37,16 @@ export default defineConfig(({ mode }) => ({
         theme_color: "#0B2A5B",
         background_color: "#0B2A5B",
         display: "standalone",
-        scope: "/",
-        start_url: "/",
+        scope: base,
+        start_url: base,
         icons: [
           {
-            src: "/icons/icon-192.png",
+            src: `${base}icons/icon-192.png`,
             sizes: "192x192",
             type: "image/png",
           },
           {
-            src: "/icons/icon-512.png",
+            src: `${base}icons/icon-512.png`,
             sizes: "512x512",
             type: "image/png",
           },
