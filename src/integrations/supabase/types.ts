@@ -42,6 +42,65 @@ export type Database = {
         }
         Relationships: []
       }
+      email_recipients: {
+        Row: {
+          active: boolean
+          created_at: string
+          email: string
+          id: string
+          name: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          created_at?: string
+          email: string
+          id?: string
+          name: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          email?: string
+          id?: string
+          name?: string
+        }
+        Relationships: []
+      }
+      email_send_log: {
+        Row: {
+          bg_date: string
+          bg_title: string | null
+          error_message: string | null
+          id: string
+          recipient_email: string
+          recipient_name: string | null
+          sent_at: string
+          success: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          bg_date: string
+          bg_title?: string | null
+          error_message?: string | null
+          id?: string
+          recipient_email: string
+          recipient_name?: string | null
+          sent_at?: string
+          success: boolean
+        }
+        Update: {
+          bg_date?: string
+          bg_title?: string | null
+          error_message?: string | null
+          id?: string
+          recipient_email?: string
+          recipient_name?: string | null
+          sent_at?: string
+          success?: boolean
+        }
+        Relationships: []
+      }
       notification_log: {
         Row: {
           bg_date: string
