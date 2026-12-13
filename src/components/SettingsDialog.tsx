@@ -9,13 +9,14 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Plus, Trash2, User, Users } from 'lucide-react';
+import { Loader2, MessageCircle, Plus, Trash2, User, Users } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { ScheduleSettings } from '@/components/ScheduleSettings';
+import { EmailSettings } from '@/components/EmailSettings';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -183,17 +184,21 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Configurações</DialogTitle>
           <DialogDescription>
-            Destinatários que receberão o BG via WhatsApp.
+            Destinatários que receberão o BG via WhatsApp e por e-mail.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
           <ScheduleSettings open={open} />
           <div className="rounded-lg border border-border/60 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <MessageCircle className="w-4 h-4 text-muted-foreground" />
+              <p className="text-sm font-medium">WhatsApp</p>
+            </div>
             <Tabs value={tab} onValueChange={(v) => { setTab(v as 'contact' | 'group'); setNewTarget(''); }}>
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="contact" className="gap-1.5">
@@ -307,6 +312,8 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               )}
             </div>
           </div>
+
+          <EmailSettings open={open} />
         </div>
 
         <DialogFooter>

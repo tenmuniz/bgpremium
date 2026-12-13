@@ -425,45 +425,66 @@ Deno.serve(async (req) => {
       await supabase.from("push_subscriptions").delete().in("id", expiredIds);
     }
 
-    // ── WhatsApp (um lote por data) ──
+    // ── WhatsApp + E-mail (um lote por data) ──
     const results: Record<string, unknown>[] = [];
     let whatsappTotal = 0;
+    let emailTotal = 0;
     let deliveredMainBG = false;
-    for (const [bgDate, list] of groups) {
-      let waBody: Record<string, unknown> = {};
+
+    const callFn = async (name: string, payload: unknown) => {
       let status = 0;
+      let body: Record<string, unknown> = {};
       try {
-        const waRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/send-bg-whatsapp`, {
+        const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/${name}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
           },
-          body: JSON.stringify({
-            bgDate,
-            items: list.map((it) => ({ url: it.link, title: it.title, isAdit: it.isAdit, number: it.number })),
-          }),
+          body: JSON.stringify(payload),
         });
-        status = waRes.status;
-        waBody = await waRes.json().catch(() => ({}));
+        status = res.status;
+        body = await res.json().catch(() => ({}));
       } catch (e) {
-        waBody = { error: e instanceof Error ? e.message : "erro whatsapp" };
+        body = { error: e instanceof Error ? e.message : `erro ${name}` };
       }
+      return { status, body };
+    };
 
-      const sent = typeof waBody.sent === "number" ? waBody.sent : 0;
-      whatsappTotal += sent;
+    for (const [bgDate, list] of groups) {
+      const items = list.map((it) => ({ url: it.link, title: it.title, isAdit: it.isAdit, number: it.number }));
 
-      // send-bg-whatsapp é idempotente por arquivo/destinatário e devolve
-      // complete=true quando todos os arquivos chegaram a todos os destinatários
-      // (ou não há destinatários). Se ficou incompleto, a próxima verificação
+      const wa = await callFn("send-bg-whatsapp", { bgDate, items });
+      const em = await callFn("send-bg-email", { bgDate, items });
+
+      const waSent = typeof wa.body.sent === "number" ? (wa.body.sent as number) : 0;
+      const emSent = typeof em.body.sent === "number" ? (em.body.sent as number) : 0;
+      whatsappTotal += waSent;
+      emailTotal += emSent;
+
+      // As duas funções são idempotentes por arquivo/destinatário e devolvem
+      // complete=true quando todos os arquivos chegaram a todos os
+      // destinatários (ou não há destinatários / canal não configurado).
+      // Enquanto qualquer canal estiver incompleto, a próxima verificação
       // retoma só o que faltou.
-      if (waBody.complete === true) {
-        await markSeen(list, sent + pushSent);
+      const complete = wa.body.complete === true && em.body.complete === true;
+      if (complete) {
+        await markSeen(list, waSent + emSent + pushSent);
         if (list.some((it) => !it.isAdit)) deliveredMainBG = true;
       } else {
-        console.error("WhatsApp não entregou; nova tentativa na próxima execução", { bgDate, status, waBody });
+        console.error("Entrega incompleta; nova tentativa na próxima execução", {
+          bgDate,
+          whatsapp: { status: wa.status, ...wa.body },
+          email: { status: em.status, ...em.body },
+        });
       }
-      results.push({ bgDate, files: list.map((it) => it.title), status, ...waBody });
+
+      results.push({
+        bgDate,
+        files: list.map((it) => it.title),
+        whatsapp: { status: wa.status, ...wa.body },
+        email: { status: em.status, ...em.body },
+      });
     }
 
     // BG principal entregue → encerra a sondagem desta noite.
@@ -472,7 +493,7 @@ Deno.serve(async (req) => {
       await supabase
         .from("notification_log")
         .upsert(
-          { bg_date: nightKey, sent_count: whatsappTotal + pushSent },
+          { bg_date: nightKey, sent_count: whatsappTotal + emailTotal + pushSent },
           { onConflict: "bg_date", ignoreDuplicates: true },
         );
       // Mantém a tela de configurações informada ("envios de hoje concluídos")
@@ -483,12 +504,13 @@ Deno.serve(async (req) => {
     }
 
     return json({
-      success: whatsappTotal > 0 || pushSent > 0,
+      success: whatsappTotal > 0 || emailTotal > 0 || pushSent > 0,
       nightDone: deliveredMainBG,
       newDocs: newItems.length,
       pushSent,
       expired: expiredIds.length,
-      whatsapp: results,
+      emailSent: emailTotal,
+      batches: results,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
