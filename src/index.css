@@ -254,8 +254,3 @@
 .animate-spin-slow {
   animation: spin-slow 4s linear infinite;
 }
-
-
-#lovable-badge {
-  display: none !important;
-}

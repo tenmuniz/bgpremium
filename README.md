@@ -2,17 +2,26 @@
 
 Criar uma aplicação web simples (MVP funcional) para verificação do Boletim Geral (BG) da PMPA. Objetivo: reduzir navegação manual. Funcionalidades: 1) Botão principal 'Verificar BG de hoje' que faz requisição HTTP GET à página do mês atual de BGs (URL base configurável, ex.: https://www.pm.pa.gov.br/bg-e-adit/category/2154-janeiro.html). 2) O sistema lê o HTML retornado, extrai a lista de títulos dos BGs (ex.: 'BG N.º 12, de 20 JAN 2026' e 'ADIT. BG N.º ...'). 3) Lógica de detecção: identificar se existe item contendo a data atual (DD + mês em JAN/FEV/... + AAAA). Ignorar itens 'ADIT.' por padrão, mas permitir opção de incluir. 4) Respostas possíveis: 'Ainda não publicado' ou 'Publicado — BG N.º X (data)'. 5) Quando publicado, exibir botão 'Abrir BG de hoje' que redireciona para a página do arquivo do BG (ex.: /bg-e-adit/file/ID-bg-n-...html). 6) Botão opcional 'Abrir último BG disponível' que abre o item mais recente da lista. Login: não gerenciar credenciais; usar sessão do navegador do usuário (se não logado, o site solicitará login normalmente). Design: tela única, limpa, foco funcional, botões grandes, layout responsivo para celular. Configurações: permitir editar URLs por mês/ano e formato de data. Backend simples para fetch e parsing de HTML; sem banco de dados inicialmente. Mensagens claras em PT-BR. Segurança: sem armazenamento de senha. Entregar pronto para uso pessoal.
 
-This project was built with [Lovable](https://lovable.dev).
+**App**: https://tenmuniz.github.io/bgpremium/
 
-**Live app**: https://bgpremium.lovable.app
+**Backend**: projeto Supabase próprio (`kdkyeanwrtkixvgrfvgc`) — banco, Edge
+Functions, cron e secrets. Ver [`MIGRATION.md`](MIGRATION.md) para a
+configuração e para o histórico da saída da Lovable.
 
-## Build with Lovable
+## Deploy
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/dd37e465-2b15-4b1b-824b-8f06716ca081).
+O frontend é publicado pelo GitHub Pages a cada push no `main`
+([`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)),
+numa subpasta (`/bgpremium/`). O workflow monta o `.env` a partir das variáveis
+do repositório:
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+| Variável | Valor |
+|---|---|
+| `VITE_SUPABASE_URL` | `https://<ref>.supabase.co` |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_...` (chave pública) |
+
+Como o site usa subpasta, `vite.config.ts` lê `VITE_BASE_PATH` e o roteador usa
+`import.meta.env.BASE_URL`. Para rodar localmente na raiz, nada disso é preciso.
 
 ## Envio do BG por e-mail
 
