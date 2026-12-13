@@ -340,37 +340,73 @@ export function BGChecker() {
 
   // Envia todos os arquivos do dia pelos dois canais. Uma falha de um canal não
   // impede o outro de sair.
+  //
+  // Cada arquivo é uma execução separada (a função só processa um PDF por vez
+  // por causa do limite de tempo), mas elas não podem ficar em fila: em série,
+  // 4 arquivos × 2 canais significavam ~8 downloads de PDF um atrás do outro.
+  const SEND_CONCURRENCY = 2;
+
   const handleSendAll = async () => {
     if (matchedItems.length === 0) return;
     setSendingAllWhatsApp(true);
-    let waSent = 0, waTotal = 0, emSent = 0, emTotal = 0;
-    const errors: string[] = [];
-    const msg = (e: unknown) => (e instanceof Error ? e.message : 'Erro desconhecido');
 
-    try {
-      // Cada PDF usa uma execução separada para evitar o limite de tempo da função.
-      for (const item of matchedItems) {
-        try {
-          const r = await sendWhatsApp(item, selectedDateStr);
-          waSent += r.sent ?? 0;
-          waTotal += r.total ?? 0;
-        } catch (e) {
-          errors.push(`WhatsApp: ${msg(e)}`);
-        }
-        try {
-          const r = await sendEmail(item, selectedDateStr);
-          emSent += r.sent ?? 0;
-          emTotal += r.total ?? 0;
-        } catch (e) {
-          errors.push(`E-mail: ${msg(e)}`);
-        }
+    const total = matchedItems.length;
+    const toastId = `send-all-${Date.now()}`;
+    const msg = (e: unknown) => (e instanceof Error ? e.message : 'Erro desconhecido');
+    let waSent = 0, waTotal = 0, emSent = 0, emTotal = 0;
+    let done = 0;
+    const errors: string[] = [];
+
+    toast.loading(`Enviando ${total} arquivo(s) por WhatsApp e e-mail…`, { id: toastId });
+
+    const runItem = async (item: BGItem) => {
+      const [wa, em] = await Promise.allSettled([
+        sendWhatsApp(item, selectedDateStr),
+        sendEmail(item, selectedDateStr),
+      ]);
+
+      if (wa.status === 'fulfilled') {
+        waSent += wa.value.sent ?? 0;
+        waTotal += wa.value.total ?? 0;
+      } else {
+        errors.push(`WhatsApp: ${msg(wa.reason)}`);
       }
 
+      if (em.status === 'fulfilled') {
+        emSent += em.value.sent ?? 0;
+        emTotal += em.value.total ?? 0;
+      } else {
+        errors.push(`E-mail: ${msg(em.reason)}`);
+      }
+
+      done++;
+      toast.loading(`Enviando… ${done}/${total}`, { id: toastId });
+    };
+
+    try {
+      // Fila com concorrência limitada: rápido o bastante para não parecer
+      // travado, e sem disparar todos os PDFs de uma vez no Gestor/WhatsApp.
+      const queue = [...matchedItems];
+      const workers = Array.from(
+        { length: Math.min(SEND_CONCURRENCY, queue.length) },
+        async () => {
+          for (;;) {
+            const item = queue.shift();
+            if (!item) return;
+            await runItem(item);
+          }
+        },
+      );
+      await Promise.all(workers);
+
       toast.success(`WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}`, {
+        id: toastId,
         description: errors.length
           ? errors.join(' · ')
-          : `${matchedItems.length} arquivo(s) para todos os destinatários ativos.`,
+          : `${total} arquivo(s) para todos os destinatários ativos.`,
       });
+    } catch (e) {
+      toast.error('Falha ao enviar', { id: toastId, description: msg(e) });
     } finally {
       setSendingAllWhatsApp(false);
     }
