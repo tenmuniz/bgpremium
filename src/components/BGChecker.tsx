@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send, MessageCircle } from 'lucide-react';
+import { Search, Clock, XCircle, Loader2, FileText, Download, RefreshCw, Bell, BellOff, Send, MessageCircle, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -36,6 +36,7 @@ export function BGChecker() {
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [downloadingLink, setDownloadingLink] = useState<string | null>(null);
   const [sendingWhatsAppLink, setSendingWhatsAppLink] = useState<string | null>(null);
+  const [sendingEmailLink, setSendingEmailLink] = useState<string | null>(null);
   const [sendingAllWhatsApp, setSendingAllWhatsApp] = useState(false);
   const [lastCheckTime, setLastCheckTime] = useState<Date | null>(null);
   const [nextCheckTime, setNextCheckTime] = useState<Date | null>(null);
@@ -270,24 +271,41 @@ export function BGChecker() {
     }
   };
 
+  type ChannelResult = {
+    sent?: number;
+    failed?: number;
+    total?: number;
+    recipients?: number;
+    skipped?: boolean;
+    reason?: string;
+  };
+
+  const invokeChannel = async (fn: string, body: Record<string, unknown>): Promise<ChannelResult> => {
+    const { data, error } = await supabase.functions.invoke(fn, { body });
+    if (error) throw error;
+    const r = { ...(data as ChannelResult), ...(data as { error?: string }) };
+    if ((data as { error?: string })?.error) throw new Error((data as { error?: string }).error);
+    return r;
+  };
+
+  const sendWhatsApp = (item: BGItem, bgDate: string) =>
+    invokeChannel('send-bg-whatsapp', { bgUrl: item.link, bgTitle: item.title, bgDate, force: true });
+
+  const sendEmail = (item: BGItem, bgDate: string) =>
+    invokeChannel('send-bg-email', {
+      bgDate,
+      items: [{ url: item.link, title: item.title, isAdit: item.isAdit, number: item.number }],
+      force: true,
+    });
+
   const handleSendWhatsApp = async (item: BGItem) => {
     setSendingWhatsAppLink(item.link);
     try {
-      const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
-        body: {
-          bgUrl: item.link,
-          bgTitle: item.title,
-          bgDate: item.date,
-          force: true,
-        },
-      });
-      if (error) throw error;
-      const r = data as { success?: boolean; sent?: number; failed?: number; total?: number; skipped?: boolean; reason?: string; error?: string };
-      if (r.error) throw new Error(r.error);
+      const r = await sendWhatsApp(item, item.date);
       if (r.skipped) {
         toast.warning('Nada enviado', { description: r.reason ?? 'Sem destinatários ativos.' });
       } else {
-        toast.success(`Enviado para ${r.sent}/${r.total} destinatário(s)`, {
+        toast.success(`WhatsApp: enviado para ${r.sent}/${r.total} destinatário(s)`, {
           description: r.failed ? `${r.failed} falharam — verifique os números.` : undefined,
         });
       }
@@ -300,44 +318,58 @@ export function BGChecker() {
     }
   };
 
-  const handleSendAllWhatsApp = async () => {
+  const handleSendEmail = async (item: BGItem) => {
+    setSendingEmailLink(item.link);
+    try {
+      const r = await sendEmail(item, item.date);
+      if (r.skipped) {
+        toast.warning('Nada enviado por e-mail', { description: r.reason ?? 'Sem e-mails ativos.' });
+      } else {
+        toast.success(`E-mail: enviado para ${r.sent}/${r.total} destinatário(s)`, {
+          description: r.failed ? `${r.failed} falharam — verifique o endereço.` : undefined,
+        });
+      }
+    } catch (e) {
+      toast.error('Falha ao enviar por e-mail', {
+        description: e instanceof Error ? e.message : 'Erro desconhecido',
+      });
+    } finally {
+      setSendingEmailLink(null);
+    }
+  };
+
+  // Envia todos os arquivos do dia pelos dois canais. Uma falha de um canal não
+  // impede o outro de sair.
+  const handleSendAll = async () => {
     if (matchedItems.length === 0) return;
     setSendingAllWhatsApp(true);
-    try {
-      let sent = 0;
-      let failed = 0;
-      let recipients = 0;
+    let waSent = 0, waTotal = 0, emSent = 0, emTotal = 0;
+    const errors: string[] = [];
+    const msg = (e: unknown) => (e instanceof Error ? e.message : 'Erro desconhecido');
 
+    try {
       // Cada PDF usa uma execução separada para evitar o limite de tempo da função.
       for (const item of matchedItems) {
-        const { data, error } = await supabase.functions.invoke('send-bg-whatsapp', {
-          body: {
-            bgUrl: item.link,
-            bgTitle: item.title,
-            bgDate: selectedDateStr,
-            force: true,
-          },
-        });
-        if (error) throw error;
-        const response = data as {
-          sent?: number;
-          failed?: number;
-          recipients?: number;
-          error?: string;
-        };
-        if (response.error) throw new Error(response.error);
-        sent += response.sent ?? 0;
-        failed += response.failed ?? 0;
-        recipients = Math.max(recipients, response.recipients ?? 0);
+        try {
+          const r = await sendWhatsApp(item, selectedDateStr);
+          waSent += r.sent ?? 0;
+          waTotal += r.total ?? 0;
+        } catch (e) {
+          errors.push(`WhatsApp: ${msg(e)}`);
+        }
+        try {
+          const r = await sendEmail(item, selectedDateStr);
+          emSent += r.sent ?? 0;
+          emTotal += r.total ?? 0;
+        } catch (e) {
+          errors.push(`E-mail: ${msg(e)}`);
+        }
       }
 
-      toast.success(
-        `Enviados ${sent} envio(s) — ${matchedItems.length} arquivo(s) × ${recipients} destinatário(s)`,
-        { description: failed ? `${failed} falharam — verifique o histórico.` : undefined },
-      );
-    } catch (e) {
-      toast.error('Falha ao enviar tudo via WhatsApp', {
-        description: e instanceof Error ? e.message : 'Erro desconhecido',
+      toast.success(`WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}`, {
+        description: errors.length
+          ? errors.join(' · ')
+          : `${matchedItems.length} arquivo(s) para todos os destinatários ativos.`,
       });
     } finally {
       setSendingAllWhatsApp(false);
@@ -534,7 +566,7 @@ export function BGChecker() {
 
                     {matchedItems.length >= 2 && (
                       <Button
-                        onClick={handleSendAllWhatsApp}
+                        onClick={handleSendAll}
                         disabled={sendingAllWhatsApp}
                         className="w-full h-10"
                         size="sm"
@@ -542,9 +574,9 @@ export function BGChecker() {
                         {sendingAllWhatsApp ? (
                           <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                         ) : (
-                          <MessageCircle className="w-4 h-4 mr-2" />
+                          <Send className="w-4 h-4 mr-2" />
                         )}
-                        Enviar tudo via WhatsApp ({matchedItems.length} arquivos)
+                        Enviar tudo — WhatsApp + e-mail ({matchedItems.length} arquivos)
                       </Button>
                     )}
 
@@ -604,6 +636,20 @@ export function BGChecker() {
                                   <MessageCircle className="w-4 h-4 mr-2" />
                                 )}
                                 WhatsApp
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleSendEmail(item)}
+                                disabled={sendingEmailLink === item.link}
+                                className="h-9"
+                              >
+                                {sendingEmailLink === item.link ? (
+                                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                ) : (
+                                  <Mail className="w-4 h-4 mr-2" />
+                                )}
+                                E-mail
                               </Button>
                             </div>
                           </div>
