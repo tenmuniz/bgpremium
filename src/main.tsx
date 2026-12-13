@@ -11,12 +11,10 @@ const isInIframe = (() => {
   }
 })();
 
-const hostname = window.location.hostname;
-const isPreviewHost =
-  hostname.includes("id-preview--") || hostname.includes("lovableproject.com");
-
+// Dentro de iframe (embeds) o service worker não é registrado, para não
+// interferir na página que hospeda o app.
 if ("serviceWorker" in navigator) {
-  if (isInIframe || isPreviewHost) {
+  if (isInIframe) {
     navigator.serviceWorker.getRegistrations().then((registrations) => {
       registrations.forEach((registration) => registration.unregister());
     });
