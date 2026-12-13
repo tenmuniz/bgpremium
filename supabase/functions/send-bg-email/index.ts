@@ -316,11 +316,18 @@ const prepareFile = async (item: SendItem, supabaseUrl: string, serviceKey: stri
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function buildContent(title: string, bgDate: string, hasAttachment: boolean) {
+// "test" não tem anexo por natureza: a mensagem não pode sugerir falha.
+type ContentMode = "attachment" | "too-large" | "test";
+
+const NOTES: Record<ContentMode, string> = {
+  attachment: "O arquivo PDF está em anexo.",
+  "too-large": `O arquivo é grande demais para ir em anexo. Abra o app para baixar: ${SITE_URL}`,
+  test: "Este é um e-mail de teste do Consulta BG. Quando um BG for publicado, ele chega aqui com o PDF em anexo.",
+};
+
+function buildContent(title: string, bgDate: string, mode: ContentMode) {
   const subject = `BG de ${bgDate}: ${title}`;
-  const note = hasAttachment
-    ? "O arquivo PDF está em anexo."
-    : `O arquivo não pôde ser anexado (tamanho). Abra o app para baixar: ${SITE_URL}`;
+  const note = NOTES[mode];
 
   const text = [
     `Boletim Geral — ${bgDate}`,
@@ -419,13 +426,14 @@ Deno.serve(async (req) => {
 
     // 2. Modo teste: mensagem simples, sem anexo e sem histórico
     if (isTest) {
-      const { subject, text, html } = buildContent("E-mail de teste do Consulta BG", bgDate, false);
+      const { text, html } = buildContent("E-mail de teste do Consulta BG", bgDate, "test");
+      const subject = `Teste de envio · Consulta BG (${bgDate})`;
       const results: Array<{ email: string; success: boolean; error?: string }> = [];
       let sent = 0;
 
       for (const r of recipients) {
         try {
-          await deliver(provider, { to: r.email, subject: `Teste: ${subject}`, text, html });
+          await deliver(provider, { to: r.email, subject, text, html });
           sent++;
           results.push({ email: r.email, success: true });
         } catch (e) {
@@ -500,7 +508,7 @@ Deno.serve(async (req) => {
     }
 
     const attach = file.base64.length <= MAX_ATTACHMENT_CHARS;
-    const { subject, text, html } = buildContent(file.title, bgDate, attach);
+    const { subject, text, html } = buildContent(file.title, bgDate, attach ? "attachment" : "too-large");
     const attachment: Attachment | undefined = attach ? { filename: file.docName, base64: file.base64 } : undefined;
 
     // 5. Envia para cada destinatário pendente deste arquivo
