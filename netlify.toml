@@ -1,0 +1,20 @@
+# Deploy do frontend fora da Lovable.
+# No Netlify, além de conectar o repositório, criar estas variáveis de ambiente
+# (Site configuration → Environment variables):
+#   VITE_SUPABASE_URL              = https://<ref>.supabase.co
+#   VITE_SUPABASE_PUBLISHABLE_KEY  = sb_publishable_...
+# A chave publishable é pública (vai no bundle do navegador) — não é segredo.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+  NPM_FLAGS = "--no-audit --no-fund"
+
+# App é uma SPA: qualquer rota cai no index.html
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
