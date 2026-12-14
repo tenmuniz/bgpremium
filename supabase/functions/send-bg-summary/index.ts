@@ -24,7 +24,9 @@ const fetchWithTimeout = (input: string, init: RequestInit, ms: number): Promise
   fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
 
 const MAX_DOCS = 5;
-const MAX_CHARS_PER_DOC = 220_000; // ~55k tokens, cabe no contexto do modelo
+// Sem corte: o BG passa de 100 páginas e o que ficava depois do limite (às
+// vezes uma audiência de militar da unidade) simplesmente desaparecia.
+const MAX_CHARS_PER_DOC = 1_000_000;
 
 // ── Prompt ───────────────────────────────────────────────────────────
 
@@ -47,6 +49,8 @@ Sem menção: "nada".
 2) cipm20 — 20ª CIPM
 Tudo que envolve a 20ª CIPM, Muaná ou Ponta de Pedras: policiais da unidade, ordens de serviço, elogios, inspeção médica, afastamento, determinação, escala.
 Um militar por linha, com o resultado dele. Nome completo como está no BG.
+Audiência de militar da unidade: data, hora e quem foi intimado.
+Elogio: diga quem consignou ou aprovou. Ele é o comandante e precisa saber se o elogio foi dado por ele ou por outra autoridade.
 Sem nada: "nada".
 
 3) exoneracoes — EXONERAÇÕES / TRANSFERÊNCIAS
@@ -67,7 +71,7 @@ O QUE NUNCA ENTRA
 - outro batalhão ou unidade que não seja 20ª CIPM, CPR XI ou Soure
 - praça em exoneração ou transferência
 - manual, doutrina, resolução interna, currículo, contrato, licitação
-- audiência judicial
+- audiência de militar de OUTRA unidade (a de militar da 20ª CIPM entra)
 - qualquer coisa que não caiba nas cinco seções acima`;
 
 const FORMAT = `COMO ESCREVER CADA LINHA
@@ -110,8 +114,14 @@ const OFFICER_RE =
   /\b(CEL|CORONEL|TEN\s*CEL|TENENTE[- ]CORONEL|MAJ|MAJOR|CAP|CAPIT[ÃA]O|1[ºo°]\s*TEN|2[ºo°]\s*TEN|TENENTE)\b/i;
 const PRACA_RE = /\b(SUBTEN|SUB\s*TEN|SGT|CB|SD|SOLDADO|CABO|AL\s*PM)\b/i;
 
-const MAX_BLOCKS = 40; // por seção, para não estourar o contexto
-const CONTEXT_LINES = 3; // linhas antes e depois do trecho encontrado
+const MAX_BLOCKS = 60; // por seção, para não estourar o contexto
+// Contexto generoso: quem assina o ato (o comandante, o chefe de gabinete)
+// costuma estar 5 ou 6 linhas acima do ELOGIO/da exoneração.
+const CONTEXT_LINES = 6;
+// O título da página vai junto em todo trecho. Sem ele o modelo adivinha o
+// que é a lista — foi assim que a "RELAÇÃO DE CONVOCADOS" do CAP virou
+// "apto ao serviço ativo".
+const PAGE_HEAD_LINES = 20;
 
 const splitPages = (text: string): Array<{ n: number; body: string }> => {
   const re = /=== PÁGINA (\d+) ===/g;
@@ -135,7 +145,10 @@ const locate = (text: string): Record<keyof Sections, string[]> => {
     exoneracoes: [],
   };
 
-  for (const page of splitPages(text)) {
+  const pages = splitPages(text);
+
+  for (let pi = 0; pi < pages.length; pi++) {
+    const page = pages[pi];
     const lines = page.body.split("\n");
     const pageHasOfficer = OFFICER_RE.test(page.body);
     const picks: Record<keyof Sections, Set<number>> = {
@@ -188,8 +201,21 @@ const locate = (text: string): Record<keyof Sections, string[]> => {
 
       for (const [a, b] of ranges) {
         if (res[key].length >= MAX_BLOCKS) break;
-        const block = lines.slice(a, b + 1).join("\n").replace(/\n{2,}/g, "\n").trim();
-        if (block) res[key].push(`[p. ${page.n}]\n${block}`);
+        const body = lines.slice(a, b + 1).join("\n").replace(/\n{2,}/g, "\n").trim();
+        if (!body) continue;
+
+        const head = lines.slice(0, PAGE_HEAD_LINES).join("\n").replace(/\n{2,}/g, "\n").trim();
+        const block = a < PAGE_HEAD_LINES ? body : `CABEÇALHO DA PÁGINA:\n${head}\n[...]\n${body}`;
+
+        // Trecho no começo da página: o que explica o título (o nome do curso,
+        // por exemplo) costuma estar no fim da página anterior.
+        let prefix = "";
+        if (a < PAGE_HEAD_LINES + 10 && pi > 0) {
+          const prev = pages[pi - 1].body.split("\n").slice(-15).join("\n").replace(/\n{2,}/g, "\n").trim();
+          if (prev) prefix = `FIM DA PÁGINA ANTERIOR:\n${prev}\n[...]\n`;
+        }
+
+        res[key].push(`[p. ${page.n}]\n${prefix}${block}`);
       }
     }
   }
@@ -225,6 +251,7 @@ SÓ desses trechos.
 - Interprete o trecho e diga o efeito em poucas palavras. Não copie o trecho inteiro.
 - NÃO acrescente nada que não esteja nos trechos. Se o trecho não diz o motivo, não invente o motivo.
 - Use a palavra do documento: se diz FALTA, escreva FALTA; se diz APTO, escreva APTO. Não troque por outra coisa.
+- Se o trecho for uma relação/anexo, diga o que é a relação conforme o CABEÇALHO DA PÁGINA (ex.: "relação de convocados", "cronograma"). Se o cabeçalho não disser, escreva só o que está escrito. NUNCA invente um parecer ("apto ao serviço ativo") que não esteja no texto.
 - Nome de pessoa por extenso, como no trecho. Se o trecho traz um militar, ele entra.
 - Um militar por linha, com o resultado dele. Dois militares, duas linhas.
 - Cada Ordem de Serviço é uma linha própria: número da OS, operação, município, datas e GCJO.
@@ -495,6 +522,15 @@ const enforceLimits = (sections: Sections) => {
   sections.soure = dropRepeated([...sections.cipm20, ...sections.cpr11], sections.soure)
     .filter((line) => !RE_CIPM20.test(line))
     .filter((line) => RE_SOURE.test(line)); // Soure tem que citar Soure ou o 8º BPM
+
+  // Exoneração/transferência é de oficial: praça não entra, nem que venha
+  // de carona no contexto de um bloco. Férias também não é exoneração.
+  sections.exoneracoes = sections.exoneracoes.filter(
+    (line) => OFFICER_RE.test(line) && !PRACA_RE.test(line) && !/f[ée]rias/i.test(line),
+  );
+
+  // Férias não muda comando: não entra no CPR XI.
+  sections.cpr11 = sections.cpr11.filter((line) => !/f[ée]rias/i.test(line));
 
   for (const key of Object.keys(MAX_LINES) as Array<keyof Sections>) {
     if (sections[key].length > MAX_LINES[key]) sections[key] = sections[key].slice(0, MAX_LINES[key]);
