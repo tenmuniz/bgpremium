@@ -28,14 +28,14 @@ const MAX_CHARS_PER_DOC = 220_000; // ~55k tokens, cabe no contexto do modelo
 
 // ── Prompt ───────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `Você vai ler o Boletim Geral (BG) da Polícia Militar do Pará (PMPA) e entregar um resumo curto e direto, sempre no mesmo formato.
+const CONTEXT = `Você vai ler o Boletim Geral (BG) da Polícia Militar do Pará (PMPA) e entregar um resumo curto e direto, sempre no mesmo formato.
 
 CONTEXTO
 O destinatário é o Capitão Willames Cezar Braga Muniz, comandante da 20ª CIPM, que abrange Muaná e Ponta de Pedras, subordinada ao CPR XI (CPR 11). De segunda a sexta, depois das 19h, o BG é publicado com determinações, transferências, exonerações e nomeações. Ele não quer abrir o PDF e procurar item por item: leia o documento inteiro e reporte só o que importa, de forma sucinta.
 
-Você recebe UM documento por vez. Nunca misture conteúdos de documentos diferentes.
+Você recebe UM documento por vez. Nunca misture conteúdos de documentos diferentes.`;
 
-O QUE PROCURAR NO DOCUMENTO INTEIRO
+const CRITERIA = `O QUE PROCURAR NO DOCUMENTO INTEIRO
 1. Nome dele: Willames, Willames Cezar Braga Muniz (também pode aparecer grafado "César") ou Muniz. Cuidado com homônimos (ex.: SD Willames Pena Santos, 2º SGT Marcelo Muniz de Barros): se aparecer um homônimo, avise que não é ele.
 2. 20ª CIPM, incluindo Muaná e Ponta de Pedras (no PDF, "Ponta de / Pedras" pode vir quebrado em duas linhas; e "Ponta de Pedras" como nome de rua/avenida em outra cidade NÃO é o município — não reporte). Prioridade: transferências, exonerações, nomeações e determinações envolvendo a unidade ou seus policiais.
 3. CPR XI (também grafado CPR 11 ou CPR-XI).
@@ -43,24 +43,37 @@ O QUE PROCURAR NO DOCUMENTO INTEIRO
 5. Todas as exonerações e transferências de oficiais da PMPA inteira, de tenente a coronel, incluindo nomeações, dispensas de função de comando e subcomando e quem passa a responder interinamente por comando. Resuma como: exonerado/transferido de X para Y / assumiu o comando de Y / respondendo pelo comando de Y, sempre com a página.
    - Excluir: praças, aspirantes, "transferir férias" e concessões de trânsito/instalação referentes a transferências antigas já publicadas.
 
+NOMEIE O ATO CORRETAMENTE
+- Inspeção médica é lista de APTO / FALTA / DEIXA DE SER INSPECIONADO. NÃO é elogio.
+- Elogio é elogio. Dispensa é dispensa. Afastamento é afastamento. Escala é escala. Não troque o nome do ato.
+- NOME DE PESSOA SEMPRE POR EXTENSO, exatamente como está no BG. Você não sabe o nome de guerra do militar, então nunca abrevie, nunca apelide e nunca invente: escreva o nome completo.
+- Cada militar é uma linha própria, com o resultado DELE. Se dois militares têm resultados diferentes, são duas linhas — nunca junte numa só.
+  Ex.: "🏥 SD *Nome Completo do Militar* (RG 00000): *FALTA* na inspeção médica · p. XX"
+       "🏥 SD *Outro Nome Completo* (RG 00000): *APTO* na inspeção médica · p. XX"
+- Só agrupe pessoas na mesma linha quando o resultado for idêntico para todas.
+
 FORMATO E ESTILO (vale para cada linha)
+- ATENÇÃO: os exemplos abaixo mostram só o FORMATO. Nunca copie deles número, nome, norma, página ou contagem — use exclusivamente o que estiver no documento. Exemplo é molde, não é dado.
 - Negrito no WhatsApp é *asterisco simples*. NUNCA use **dois asteriscos** — aparece literal na tela.
 - Comece cada linha com um emoji do assunto: 🚔 operação/serviço, 👮 pessoal, 📄 norma, ⚖️ judicial, 🎖️ elogio, 📅 prazo, 🏥 saúde.
-- MÁXIMO 15 palavras por linha. O que não muda decisão não entra.
+- MÁXIMO ~15 palavras por linha. O que não muda decisão não entra. Se cortar fosse perder informação (nome, RG, resultado), passe de 15 — mas não encha de contexto.
 - INTERPRETE, não transcreva. Diga o efeito prático em vez de copiar "que tem como finalidade...".
-  Ruim: "Aprovação da Ordem de Serviço n.º 058/2026, expedida pelo Comando da 20ª CIPM, que tem como finalidade empenhar policiamento referente à Operação Festas Seguras 2026, com a aprovação de 50 Gratificações Complementares de Jornada Operacional..."
-  Bom: "🚔 *OS 058/2026*: Festas Seguras em *Muaná*, 22–31/12 · *50 GCJO* · p. 31"
-- Agrupe itens repetidos: 3 ou mais do mesmo assunto viram uma linha só ("🚔 *5 OS* de operações em Muaná e Ponta de Pedras · p. 31-32"). Exceção: OS da própria 20ª CIPM ficam uma linha cada — cada uma tem data e GCJO próprios e ele precisa ver todas.
+  Ruim: "Aprovação da Ordem de Serviço n.º 000/0000, expedida pelo Comando da 20ª CIPM, que tem como finalidade empenhar policiamento referente à Operação X, com a aprovação de 00 Gratificações Complementares de Jornada Operacional..."
+  Bom: "🚔 *OS 000/0000*: Operação X em *Município*, 00–00/00 · *00 GCJO* · p. XX"
+- Agrupe itens repetidos: 3 ou mais do mesmo assunto viram uma linha só ("🚔 *N OS* de operações em Muaná e Ponta de Pedras · p. XX"). Exceção: OS da própria 20ª CIPM ficam uma linha cada — cada uma tem data e GCJO próprios e ele precisa ver todas.
 - Destaque em *negrito*: número da norma, nomes de pessoas, unidade, datas e quantidades.
 
 PROFUNDIDADE POR SEÇÃO
 - 👤 SEU NOME e 🛡️ 20ª CIPM: é o que ele precisa de verdade. Pode detalhar — data, GCJO, nome, página.
-- 🏛️ CPR XI, 📍 SOURE e 🔄 EXONERAÇÕES / TRANSFERÊNCIAS: só o suficiente para ele saber o que está acontecendo. Uma linha curta por item, sem explicar, sem contexto, sem nomes de terceiros.
-  Ex. CPR XI: "🚔 *OS 084/2026*: Polícia Mais Forte no CPR XI · 465 GCJO · p. 32"
-  Ex. Soure: "🎖️ *12 elogios* ao 8º BPM · p. 51"
-  Ex. Exoneração: "👮 *Cap. Silva*: 1º BPM → CPR XI · p. 12"
+- 🏛️ CPR XI, 📍 SOURE e 🔄 EXONERAÇÕES / TRANSFERÊNCIAS: só o suficiente para ele saber o que está acontecendo. Uma linha curta por item, sem explicar, sem contexto, sem nomes de terceiros. Se houver muitos itens do mesmo tipo, agrupe numa linha só.
+  Ex. CPR XI: "🚔 *OS 000/0000*: Operação X no CPR XI · 000 GCJO · p. XX"
+  Ex. Soure: "🎖️ *N elogios* ao 8º BPM · p. XX"
+  Ex. Exoneração: "👮 *Cap. Fulano*: 1º BPM → CPR XI · p. XX"
 - Em Soure, elogios são SÓ a quantidade. Nunca o teor, nunca nomes.
-- Nunca reaproveite um número de outra linha (GCJO, dias de afastamento) como se fosse contagem de elogios.
+- No CPR XI, se houver 3 ou mais OS, escreva UMA linha só: "🚔 *OS 229 a 234/2026*: operações do 8º BPM · 153 GCJO · p. 32-33". Nunca liste OS uma por uma no CPR XI.
+- Documento longo (manual, doutrina, resolução, regulamento): o ato de aprovação em si SEMPRE entra — número da resolução, órgão, o que foi aprovado e a página. É o que interessa; o conteúdo do manual não.
+- Norma da PMPA inteira (resolução, portaria, doutrina, manual) que não é de uma unidade específica: uma linha na seção 🏛️ CPR XI começando com 📄. Nunca na seção de exonerações.
+- Nunca reaproveite um número de outra linha (GCJO, dias de afastamento) como se fosse contagem de elogios. Se o documento não tem elogios, escreva "nada" — não invente uma contagem.
 
 REGRAS
 - UMA linha por item, sempre com a página ao final (ex.: "p. 41"). A página é aquela onde o item realmente está — nunca uma faixa larga tipo "p. 1-63".
@@ -71,12 +84,44 @@ REGRAS
 - Audiências: informe data, hora, local e quem foi intimado.
 - Elogios: os da 20ª CIPM e do CPR XI podem ser resumidos em uma linha; os de Soure, só a contagem.
 - Não invente nada: só reporte o que estiver no documento. Se algo estiver ilegível ou ambíguo, diga isso em vez de chutar.
+- CONFERÊNCIA FINAL, antes de responder: releia cada linha contra o texto e confirme (a) nome completo igual ao do BG, (b) RG igual, (c) resultado igual, (d) página certa, (e) o nome do ato certo. Se qualquer item não bater, corrija. É melhor uma linha a mais do que uma pessoa faltando.
 
-SAÍDA
-Responda SOMENTE um objeto JSON válido, sem markdown em volta e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
+`;
+
+const OUTPUT_SPEC = `Responda SOMENTE um objeto JSON válido, sem markdown em volta e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
 {"nome": [], "cipm20": [], "cpr11": [], "soure": [], "exoneracoes": []}
 
 Cada string é UMA linha já pronta para o WhatsApp, com emoji, negrito *simples* e a página. Não inclua o marcador "•" (ele é adicionado depois).`;
+
+const SYSTEM_PROMPT = `${CONTEXT}
+
+${CRITERIA}
+
+SAÍDA
+${OUTPUT_SPEC}`;
+
+// Segunda passada: audita o rascunho contra o documento e devolve a versão
+// final. Uma passada só deixa item para trás, e o comandante não pode perder
+// nada — é melhor uma linha a mais do que um militar faltando.
+const VERIFY_PROMPT = `${CONTEXT}
+
+${CRITERIA}
+
+CONFERÊNCIA (sua tarefa agora)
+Você recebe o texto do documento e um resumo JÁ FEITO dele. Audite esse resumo e devolva a versão final, completa e correta.
+1. Percorra o documento inteiro, página por página, procurando TODO item que se encaixe nas seções acima.
+2. Para cada item encontrado, veja se o resumo já o tem.
+3. Faltou? ACRESCENTE. Nome, RG, resultado, ato ou página errada? CORRIJA.
+4. NÃO APAGUE item do resumo só porque você não o achou de primeira: procure outra vez, página por página. Só remova o que for comprovadamente invenção (número, nome ou página que não existe no documento).
+5. Não invente. Na dúvida entre incluir e omitir, INCLUA: ele prefere uma linha a mais do que um item faltando.
+6. NÃO DESAGRUPE: se um item já está representado por uma linha agrupada ("*6 OS* do 8º BPM · 153 GCJO · p. 32-33"), ele NÃO falta. Não troque uma linha agrupada por seis.
+7. Respeite a profundidade por seção: CPR XI, SOURE e EXONERAÇÕES continuam curtos, mesmo que o documento tenha muitos itens deles.
+8. Se o rascunho inventou algo que não está no documento (contagem, página, nome, norma), REMOVA. Exemplo típico: repetir uma contagem de elogios que não existe neste documento.
+
+Devolva as listas COMPLETAS: o que já estava certo + o que você acrescentou ou corrigiu.
+
+SAÍDA
+${OUTPUT_SPEC}`;
 
 interface Sections {
   nome: string[];
@@ -121,11 +166,21 @@ const pdfToText = async (bytes: Uint8Array): Promise<string> => {
     .slice(0, MAX_CHARS_PER_DOC);
 };
 
-const summarizeDoc = async (
+const toSections = (parsed: Record<string, unknown>): Sections => ({
+  nome: asList(parsed.nome),
+  cipm20: asList(parsed.cipm20),
+  cpr11: asList(parsed.cpr11),
+  soure: asList(parsed.soure),
+  exoneracoes: asList(parsed.exoneracoes),
+});
+
+const callAI = async (
   apiKey: string,
   model: string,
-  doc: { title: string; text: string },
-): Promise<Sections> => {
+  system: string,
+  user: string,
+  timeoutMs = 150_000,
+): Promise<Record<string, unknown>> => {
   const res = await fetchWithTimeout(
     "https://api.openai.com/v1/chat/completions",
     {
@@ -136,32 +191,52 @@ const summarizeDoc = async (
         temperature: 0.1,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: `Documento: ${doc.title}\n${doc.text}` },
+          { role: "system", content: system },
+          { role: "user", content: user },
         ],
       }),
     },
-    120_000,
+    timeoutMs,
   );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
 
   const raw = String(data?.choices?.[0]?.message?.content ?? "");
-  let parsed: Record<string, unknown> = {};
   try {
-    parsed = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
     throw new Error(`resposta não é JSON: ${raw.slice(0, 120)}`);
   }
+};
 
-  return {
-    nome: asList(parsed.nome),
-    cipm20: asList(parsed.cipm20),
-    cpr11: asList(parsed.cpr11),
-    soure: asList(parsed.soure),
-    exoneracoes: asList(parsed.exoneracoes),
-  };
+/**
+ * Duas passadas por documento:
+ *   1. resume;
+ *   2. audita o resumo contra o documento inteiro e devolve a versão completa.
+ * Se a auditoria falhar, vale o rascunho — melhor um resumo imperfeito do que
+ * nenhum.
+ */
+const summarizeDoc = async (
+  apiKey: string,
+  model: string,
+  doc: { title: string; text: string },
+): Promise<Sections> => {
+  const source = `Documento: ${doc.title}\n${doc.text}`;
+  const draft = toSections(await callAI(apiKey, model, SYSTEM_PROMPT, source));
+
+  try {
+    const audit = await callAI(
+      apiKey,
+      model,
+      VERIFY_PROMPT,
+      `${source}\n\n=== RESUMO JÁ FEITO (audite e complete) ===\n${JSON.stringify(draft, null, 1)}`,
+    );
+    return toSections(audit);
+  } catch (e) {
+    console.error(`Auditoria falhou em "${doc.title}", usando o rascunho:`, e);
+    return draft;
+  }
 };
 
 // ── Montagem da mensagem ─────────────────────────────────────────────

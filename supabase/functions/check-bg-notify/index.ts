@@ -430,6 +430,10 @@ Deno.serve(async (req) => {
     let whatsappTotal = 0;
     let emailTotal = 0;
     let deliveredMainBG = false;
+    // Grupos prontos para registrar como vistos. O registro é adiado para
+    // depois do resumo: se a IA falhar, a próxima verificação tenta de novo
+    // (o PDF não reenvia — send-bg-whatsapp/send-bg-email são idempotentes).
+    const toMark: Array<{ list: Item[]; count: number }> = [];
 
     const callFn = async (name: string, payload: unknown) => {
       let status = 0;
@@ -469,7 +473,7 @@ Deno.serve(async (req) => {
       // retoma só o que faltou.
       const complete = wa.body.complete === true && em.body.complete === true;
       if (complete) {
-        await markSeen(list, waSent + emSent + pushSent);
+        toMark.push({ list, count: waSent + emSent + pushSent });
         if (list.some((it) => !it.isAdit)) deliveredMainBG = true;
       } else {
         console.error("Entrega incompleta; nova tentativa na próxima execução", {
@@ -488,18 +492,34 @@ Deno.serve(async (req) => {
     }
 
     // ── Resumo por IA (só para os destinatários marcados) ──
-    // Idempotente pela chave resumo:<data> em notification_log; se falhar,
-    // não impede a entrega do PDF nem reabre a noite.
+    // Sai na MESMA execução, logo depois do PDF, para chegar junto com o BG.
+    // Se o BG não foi entregue, o resumo não vai sozinho.
+    // Idempotente pela chave resumo:<data> em notification_log.
     let summarySent = 0;
-    try {
-      const sum = await callFn("send-bg-summary", {
-        bgDate: nightLabel,
-        items: newItems.map((it) => ({ url: it.link, title: it.title })),
-      });
-      if (typeof sum.body.sent === "number") summarySent = sum.body.sent as number;
-      if (sum.body.error) console.error("Resumo falhou:", sum.body.error);
-    } catch (e) {
-      console.error("Resumo falhou:", e);
+    let summaryOk = true;
+    if (deliveredMainBG) {
+      try {
+        const sum = await callFn("send-bg-summary", {
+          bgDate: nightLabel,
+          items: newItems.map((it) => ({ url: it.link, title: it.title })),
+        });
+        if (typeof sum.body.sent === "number") summarySent = sum.body.sent as number;
+        if (sum.body.error) {
+          summaryOk = false;
+          console.error("Resumo falhou:", sum.body.error);
+        }
+      } catch (e) {
+        summaryOk = false;
+        console.error("Resumo falhou:", e);
+      }
+    }
+
+    // Registra os documentos como vistos. Só depois do resumo: se a IA falhou,
+    // não registra, e a próxima verificação tenta o resumo outra vez.
+    if (summaryOk) {
+      for (const m of toMark) await markSeen(m.list, m.count);
+    } else {
+      console.error("Resumo não saiu; documentos não registrados — nova tentativa na próxima execução");
     }
 
     // BG principal entregue → encerra a sondagem desta noite.
@@ -526,6 +546,7 @@ Deno.serve(async (req) => {
       expired: expiredIds.length,
       emailSent: emailTotal,
       summarySent,
+      summaryOk,
       batches: results,
     });
   } catch (e) {
