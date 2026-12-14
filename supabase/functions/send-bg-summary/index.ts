@@ -132,10 +132,13 @@ const splitPages = (text: string): Array<{ n: number; body: string }> => {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) marks.push({ n: Number(m[1]), start: m.index, end: m.index + m[0].length });
 
-  return marks.map((mark, i) => ({
-    n: mark.n,
-    body: text.slice(mark.end, i + 1 < marks.length ? marks[i + 1].start : text.length),
-  }));
+  return marks.map((mark, i) => {
+    const body = text.slice(mark.end, i + 1 < marks.length ? marks[i + 1].start : text.length);
+    // O BG imprime a página no rodapé ("PMPA/AJG Pág. 87"). É essa que o
+    // comandante usa para achar o item — vale mais que o índice do PDF.
+    const printed = Number(body.match(/P[áa]g\.\s*(\d+)/i)?.[1] ?? 0);
+    return { n: printed > 0 ? printed : mark.n, body };
+  });
 };
 
 // ── Títulos do documento ─────────────────────────────────────────────
@@ -422,6 +425,57 @@ const coverageOf = (docs: Array<{ title: string; text: string }>) =>
     };
   });
 
+/**
+ * A página vem SEMPRE do trecho que combina com a linha, não do que a IA
+ * escreveu. Ela acertava o fato e errava a página (9h na p. 87 saía como
+ * p. 89) — e página errada, no militarismo, não é detalhe.
+ */
+const fixPages = (sections: Sections, blocks: Record<keyof Sections, string[]>) => {
+  const pageOf = (block: string) => Number(block.match(/^\[p\. (\d+)\]/)?.[1] ?? 0);
+
+  for (const key of Object.keys(sections) as Array<keyof Sections>) {
+    if (blocks[key].length === 0) continue;
+
+    sections[key] = sections[key].map((line) => {
+      if (/^nada$|^nenhuma\.?$/i.test(line.trim())) return line;
+
+      let best = 0;
+      let bestHits = 0;
+      const lineSig = signature(line);
+      for (const block of blocks[key]) {
+        const blockSig = signature(block);
+        let hits = 0;
+        for (const t of lineSig) if (blockSig.has(t)) hits++;
+        if (hits > bestHits) {
+          bestHits = hits;
+          best = pageOf(block);
+        }
+      }
+
+      const cited = Number(line.match(/p\.\s*(\d+)/)?.[1] ?? 0);
+      // Só troca quando o trecho combina de verdade com a linha.
+      if (best === 0 || bestHits < 3) return line;
+      if (cited === best) return line;
+      return cited > 0 ? line.replace(/p\.\s*\d+/, `p. ${best}`) : `${line} · p. ${best}`;
+    });
+  }
+};
+
+/**
+ * Soure: se a IA não escreveu nada mas o código achou trecho, conta os elogios
+ * e cita as páginas. Silêncio num item que existe é o pior resultado possível.
+ */
+const fillSoure = (sections: Sections, blocks: Record<keyof Sections, string[]>) => {
+  const empty = sections.soure.length === 0 || sections.soure.every((l) => /^nada$/i.test(l.trim()));
+  if (!empty || blocks.soure.length === 0) return;
+
+  const elogios = blocks.soure.join("\n").match(/ELOGIO/gi)?.length ?? 0;
+  const pages = [...new Set(blocks.soure.map((b) => b.match(/^\[p\. (\d+)\]/)?.[1]).filter(Boolean))].slice(0, 3);
+  if (elogios > 0) {
+    sections.soure = [`🎖️ ${elogios} elogio(s) em Soure · p. ${pages.join(", ")}`];
+  }
+};
+
 const formatQuotes = (q: Record<keyof Sections, string[]>): string =>
   (Object.keys(q) as Array<keyof Sections>)
     .map((k) => `=== ${k} ===\n${q[k].length === 0 ? "(nada)" : q[k].join("\n")}`)
@@ -438,10 +492,10 @@ const summarizeDoc = async (
   apiKey: string,
   model: string,
   doc: { title: string; text: string },
-): Promise<Sections> => {
+): Promise<{ sections: Sections; blocks: Record<keyof Sections, string[]> }> => {
   const blocks = locate(doc.text);
   const total = (Object.keys(blocks) as Array<keyof Sections>).reduce((n, k) => n + blocks[k].length, 0);
-  if (total === 0) return EMPTY_SECTIONS();
+  if (total === 0) return { sections: EMPTY_SECTIONS(), blocks };
 
   const written = await callAI(
     apiKey,
@@ -449,7 +503,7 @@ const summarizeDoc = async (
     WRITE_PROMPT,
     `Documento: ${doc.title}\n\nTRECHOS LOCALIZADOS:\n${formatQuotes(blocks)}`,
   );
-  return toSections(written);
+  return { sections: toSections(written), blocks };
 };
 
 // ── Montagem da mensagem ─────────────────────────────────────────────
@@ -768,12 +822,17 @@ Deno.serve(async (req) => {
       return json({
         debugExtract: docs.map((d) => {
           const blocks = locate(d.text);
+          const keys = Object.keys(blocks) as Array<keyof Sections>;
           return {
             title: d.title,
-            counts: Object.fromEntries(
-              (Object.keys(blocks) as Array<keyof Sections>).map((k) => [k, blocks[k].length]),
+            counts: Object.fromEntries(keys.map((k) => [k, blocks[k].length])),
+            index: keys.flatMap((k) =>
+              blocks[k].map((b) => ({
+                section: k,
+                page: b.match(/^\[p\. (\d+)\]/)?.[1] ?? "?",
+                head: b.split("\n").slice(0, 8).join(" ").replace(/\s+/g, " ").slice(0, 150),
+              })),
             ),
-            blocks: formatQuotes(blocks).slice(0, 3000),
           };
         }),
       });
@@ -802,13 +861,15 @@ Deno.serve(async (req) => {
         errors.push(`${doc.title}: ${result.reason instanceof Error ? result.reason.message : "falha na IA"}`);
         return;
       }
-      const sections = result.value;
+      const { sections, blocks } = result.value;
       cleanSections(sections);
       for (const key of Object.keys(sections) as Array<keyof Sections>) {
         sections[key] = unique(sections[key]);
       }
       dedupeAgainstSections(sections);
       enforceLimits(sections);
+      fixPages(sections, blocks);
+      fillSoure(sections, blocks);
       messages.push({ title: doc.title, text: buildMessage(buildHeader(doc.title, bgDate), sections) });
     });
 
