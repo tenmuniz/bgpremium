@@ -399,11 +399,26 @@ export function BGChecker() {
       );
       await Promise.all(workers);
 
+      // Resumo por IA: uma mensagem por dia, só para quem está marcado na tela.
+      let resumo = '';
+      try {
+        const { data } = await supabase.functions.invoke('send-bg-summary', {
+          body: {
+            bgDate: selectedDateStr,
+            items: matchedItems.map((it) => ({ url: it.link, title: it.title })),
+          },
+        });
+        const r = data as { skipped?: boolean; sent?: number; error?: string } | null;
+        if (r?.error) resumo = `Resumo: ${r.error}`;
+        else if (r?.skipped) resumo = 'Resumo: ninguém marcado';
+        else resumo = `Resumo: ${r?.sent ?? 0} envio(s)`;
+      } catch (e) {
+        resumo = `Resumo: ${e instanceof Error ? e.message : 'falhou'}`;
+      }
+
       toast.success(`WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}`, {
         id: toastId,
-        description: errors.length
-          ? errors.join(' · ')
-          : `${total} arquivo(s) para todos os destinatários ativos.`,
+        description: [...errors, resumo].filter(Boolean).join(' · ') || `${total} arquivo(s) enviados.`,
       });
     } catch (e) {
       toast.error('Falha ao enviar', { id: toastId, description: msg(e) });

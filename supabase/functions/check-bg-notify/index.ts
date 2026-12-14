@@ -487,6 +487,21 @@ Deno.serve(async (req) => {
       });
     }
 
+    // ── Resumo por IA (só para os destinatários marcados) ──
+    // Idempotente pela chave resumo:<data> em notification_log; se falhar,
+    // não impede a entrega do PDF nem reabre a noite.
+    let summarySent = 0;
+    try {
+      const sum = await callFn("send-bg-summary", {
+        bgDate: nightLabel,
+        items: newItems.map((it) => ({ url: it.link, title: it.title })),
+      });
+      if (typeof sum.body.sent === "number") summarySent = sum.body.sent as number;
+      if (sum.body.error) console.error("Resumo falhou:", sum.body.error);
+    } catch (e) {
+      console.error("Resumo falhou:", e);
+    }
+
     // BG principal entregue → encerra a sondagem desta noite.
     // Aditamentos que saírem depois serão enviados na noite seguinte (controle por id).
     if (deliveredMainBG) {
@@ -510,6 +525,7 @@ Deno.serve(async (req) => {
       pushSent,
       expired: expiredIds.length,
       emailSent: emailTotal,
+      summarySent,
       batches: results,
     });
   } catch (e) {

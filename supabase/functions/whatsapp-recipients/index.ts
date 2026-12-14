@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
     if (req.method === "GET") {
       const { data, error } = await supabase
         .from("whatsapp_recipients")
-        .select("id, name, phone, active, kind, created_at")
+        .select("id, name, phone, active, kind, summary, created_at")
         .order("created_at", { ascending: true });
       if (error) throw error;
       return json({ recipients: data ?? [] });
@@ -105,7 +105,7 @@ Deno.serve(async (req) => {
     if (action === "list" || action === "") {
       const { data, error } = await supabase
         .from("whatsapp_recipients")
-        .select("id, name, phone, active, kind, created_at")
+        .select("id, name, phone, active, kind, summary, created_at")
         .order("created_at", { ascending: true });
       if (error) throw error;
       return json({ recipients: data ?? [] });
@@ -150,7 +150,7 @@ Deno.serve(async (req) => {
 
       const { data, error } = await supabase
         .from("whatsapp_recipients")
-        .insert({ name, phone: storedPhone, active: true, kind })
+        .insert({ name, phone: storedPhone, active: true, kind, summary: body.summary === true })
         .select()
         .single();
       if (error) throw error;
@@ -167,6 +167,7 @@ Deno.serve(async (req) => {
         patch.name = n;
       }
       if (typeof body.active === "boolean") patch.active = body.active;
+      if (typeof body.summary === "boolean") patch.summary = body.summary;
 
       const { data, error } = await supabase
         .from("whatsapp_recipients")

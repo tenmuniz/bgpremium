@@ -44,7 +44,9 @@ create table if not exists public.whatsapp_recipients (
   phone text not null,
   active boolean not null default true,
   created_at timestamptz not null default now(),
-  kind text not null default 'contact' check (kind in ('contact', 'group'))
+  kind text not null default 'contact' check (kind in ('contact', 'group')),
+  -- quem recebe o resumo por IA além do PDF
+  summary boolean not null default false
 );
 
 create table if not exists public.whatsapp_send_log (

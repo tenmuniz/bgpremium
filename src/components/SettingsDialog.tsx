@@ -29,6 +29,7 @@ interface Recipient {
   phone: string;
   active: boolean;
   kind: 'contact' | 'group';
+  summary: boolean;
 }
 
 const sanitizePhone = (raw: string) => raw.replace(/\D+/g, '');
@@ -161,6 +162,22 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     }
   };
 
+  // Marca quem recebe o resumo por IA, além do PDF (que vai para todos os ativos).
+  const handleToggleSummary = async (id: string, summary: boolean) => {
+    setBusyId(id);
+    try {
+      const { error } = await supabase.functions.invoke('whatsapp-recipients', {
+        body: { action: 'update', id, summary },
+      });
+      if (error) throw error;
+      setRecipients((prev) => prev.map((r) => (r.id === id ? { ...r, summary } : r)));
+    } catch (e: unknown) {
+      toast.error('Falha ao atualizar', { description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (id: string) => {
     setBusyId(id);
     try {
@@ -260,6 +277,11 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             </Tabs>
 
             <div className="space-y-2 pt-2 border-t border-border/40">
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <strong className="font-medium text-foreground">BG</strong> envia o PDF ·{' '}
+                <strong className="font-medium text-foreground">Resumo</strong> envia também o resumo por IA —
+                marque só quem deve receber o resumo.
+              </p>
               {loadingList ? (
                 <div className="flex justify-center py-4">
                   <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
@@ -289,11 +311,22 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                         {r.kind === 'group' ? formatGroupDisplay(r.phone) : formatPhoneDisplay(r.phone)}
                       </p>
                     </div>
-                    <Switch
-                      checked={r.active}
-                      disabled={busyId === r.id}
-                      onCheckedChange={(v) => handleToggle(r.id, v)}
-                    />
+                    <div className="flex flex-col items-center gap-1">
+                      <Switch
+                        checked={r.active}
+                        disabled={busyId === r.id}
+                        onCheckedChange={(v) => handleToggle(r.id, v)}
+                      />
+                      <span className="text-[9px] leading-none text-muted-foreground">BG</span>
+                    </div>
+                    <div className="flex flex-col items-center gap-1">
+                      <Switch
+                        checked={r.summary}
+                        disabled={busyId === r.id}
+                        onCheckedChange={(v) => handleToggleSummary(r.id, v)}
+                      />
+                      <span className="text-[9px] leading-none text-muted-foreground">Resumo</span>
+                    </div>
                     <Button
                       variant="ghost"
                       size="icon"
