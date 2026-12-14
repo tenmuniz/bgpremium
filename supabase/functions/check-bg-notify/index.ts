@@ -491,36 +491,12 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ── Resumo por IA (só para os destinatários marcados) ──
-    // Sai na MESMA execução, logo depois do PDF, para chegar junto com o BG.
-    // Se o BG não foi entregue, o resumo não vai sozinho.
-    // Idempotente pela chave resumo:<data> em notification_log.
-    let summarySent = 0;
-    let summaryOk = true;
-    if (deliveredMainBG) {
-      try {
-        const sum = await callFn("send-bg-summary", {
-          bgDate: nightLabel,
-          items: newItems.map((it) => ({ url: it.link, title: it.title })),
-        });
-        if (typeof sum.body.sent === "number") summarySent = sum.body.sent as number;
-        if (sum.body.error) {
-          summaryOk = false;
-          console.error("Resumo falhou:", sum.body.error);
-        }
-      } catch (e) {
-        summaryOk = false;
-        console.error("Resumo falhou:", e);
-      }
-    }
+    // ── Resumo por IA: DESATIVADO ──
+    // A pedido do comandante, o BG sai só por WhatsApp e e-mail; a
+    // interpretação é feita fora, pelo Muse. Não chamar send-bg-summary aqui.
+    const summarySent = 0;
 
-    // Registra os documentos como vistos. Só depois do resumo: se a IA falhou,
-    // não registra, e a próxima verificação tenta o resumo outra vez.
-    if (summaryOk) {
-      for (const m of toMark) await markSeen(m.list, m.count);
-    } else {
-      console.error("Resumo não saiu; documentos não registrados — nova tentativa na próxima execução");
-    }
+    for (const m of toMark) await markSeen(m.list, m.count);
 
     // BG principal entregue → encerra a sondagem desta noite.
     // Aditamentos que saírem depois serão enviados na noite seguinte (controle por id).
@@ -546,7 +522,6 @@ Deno.serve(async (req) => {
       expired: expiredIds.length,
       emailSent: emailTotal,
       summarySent,
-      summaryOk,
       batches: results,
     });
   } catch (e) {

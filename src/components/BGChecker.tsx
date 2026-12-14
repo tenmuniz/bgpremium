@@ -399,22 +399,9 @@ export function BGChecker() {
       );
       await Promise.all(workers);
 
-      // Resumo por IA: uma mensagem por dia, só para quem está marcado na tela.
-      let resumo = '';
-      try {
-        const { data } = await supabase.functions.invoke('send-bg-summary', {
-          body: {
-            bgDate: selectedDateStr,
-            items: matchedItems.map((it) => ({ url: it.link, title: it.title })),
-          },
-        });
-        const r = data as { skipped?: boolean; sent?: number; error?: string } | null;
-        if (r?.error) resumo = `Resumo: ${r.error}`;
-        else if (r?.skipped) resumo = 'Resumo: ninguém marcado';
-        else resumo = `Resumo: ${r?.sent ?? 0} envio(s)`;
-      } catch (e) {
-        resumo = `Resumo: ${e instanceof Error ? e.message : 'falhou'}`;
-      }
+      // Resumo por IA: desativado a pedido do comandante. O BG sai só por
+      // WhatsApp e e-mail; a interpretação é feita fora, pelo Muse.
+      const resumo = '';
 
       toast.success(`WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}`, {
         id: toastId,
