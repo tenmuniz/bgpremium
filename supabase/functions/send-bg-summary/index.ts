@@ -626,9 +626,29 @@ const enforceLimits = (sections: Sections) => {
   sections.cpr11 = sections.cpr11.filter((line) => !/f[ée]rias/i.test(line));
 
   // Linha que não diz nada não vai para o WhatsApp.
-  const USELESS = /sem destaque|sem altera[çc][ãa]o|nada de relevante|consta em rela[çc][ãa]o de militares/i;
+  const USELESS = /sem destaque|sem altera[çc][ãa]o|nada de relevante|consta em rela[çc][ãa]o de militares|sem registro de novos fatos/i;
   for (const key of Object.keys(sections) as Array<keyof Sections>) {
     sections[key] = sections[key].filter((line) => !USELESS.test(line));
+  }
+
+  // O mesmo fato em duas páginas (o BG repete) é uma linha só.
+  const withoutPage = (line: string) => line.replace(/[·,]?\s*p\.\s*[\d\-–,\s]+$/i, "").trim();
+  for (const key of Object.keys(sections) as Array<keyof Sections>) {
+    const seen = new Set<string>();
+    sections[key] = sections[key].filter((line) => {
+      const k = withoutPage(line).toLowerCase().replace(/\s+/g, " ");
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  // "🎖️ nada" não existe: marcador de vazio fica limpo.
+  const EMPTY_MARK = /^[^\p{L}\p{N}]*(nada|nenhuma)\.?$/iu;
+  for (const key of Object.keys(sections) as Array<keyof Sections>) {
+    sections[key] = sections[key].map((line) =>
+      EMPTY_MARK.test(line.trim()) ? (key === "exoneracoes" ? "Nenhuma." : "nada") : line,
+    );
   }
 
   for (const key of Object.keys(MAX_LINES) as Array<keyof Sections>) {
