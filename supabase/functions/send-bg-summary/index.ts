@@ -105,8 +105,10 @@ const RE_EXON =
   /EXONERA|TRANSFERID|TRANSFERIR|TRANSFERÊNCIA|NOMEAR|NOMEADO|DISPENSAR|DISPENSADO|RESPONDER\s+PELO/i;
 
 // Só interessa exoneração/transferência de OFICIAL (Tenente a Coronel).
+// Praça (subtenente, sargento, cabo, soldado) fica de fora, mesmo na mesma página.
 const OFFICER_RE =
   /\b(CEL|CORONEL|TEN\s*CEL|TENENTE[- ]CORONEL|MAJ|MAJOR|CAP|CAPIT[ÃA]O|1[ºo°]\s*TEN|2[ºo°]\s*TEN|TENENTE)\b/i;
+const PRACA_RE = /\b(SUBTEN|SUB\s*TEN|SGT|CB|SD|SOLDADO|CABO|AL\s*PM)\b/i;
 
 const MAX_BLOCKS = 40; // por seção, para não estourar o contexto
 const CONTEXT_LINES = 3; // linhas antes e depois do trecho encontrado
@@ -155,7 +157,7 @@ const locate = (text: string): Record<keyof Sections, string[]> => {
       else if (RE_SOURE.test(line)) targets.push("soure");
 
       if (RE_NOME.test(line)) targets.push("nome");
-      if (pageHasOfficer && RE_EXON.test(line)) targets.push("exoneracoes");
+      if (pageHasOfficer && RE_EXON.test(line) && !PRACA_RE.test(line)) targets.push("exoneracoes");
 
       for (const t of targets) {
         const from = Math.max(0, i - CONTEXT_LINES);
@@ -465,6 +467,40 @@ const cleanSections = (sections: Sections) => {
   }
 };
 
+// Teto de linhas por seção: CPR XI e Soure são para informar, não para detalhar.
+const MAX_LINES: Record<keyof Sections, number> = {
+  nome: 10,
+  cipm20: 20,
+  cpr11: 3,
+  soure: 1,
+  exoneracoes: 20,
+};
+
+/** O mesmo fato não sai em duas seções, e CPR XI/Soure não esticam. */
+const enforceLimits = (sections: Sections) => {
+  const dropRepeated = (higher: string[], lower: string[]): string[] => {
+    const sigs = higher.map(signature);
+    return lower.filter((line) => {
+      const s = signature(line);
+      return !sigs.some((h) => sameFact(s, h));
+    });
+  };
+
+  // 20ª CIPM > CPR XI > Soure: o mais específico manda. Linha do CPR XI que
+  // cita a 20ª CIPM, Muaná ou Ponta de Pedras é conteúdo da 20ª CIPM.
+  sections.cpr11 = dropRepeated(sections.cipm20, sections.cpr11)
+    .filter((line) => !RE_CIPM20.test(line))
+    .filter((line) => RE_CPR11.test(line)); // CPR XI tem que citar o CPR XI
+
+  sections.soure = dropRepeated([...sections.cipm20, ...sections.cpr11], sections.soure)
+    .filter((line) => !RE_CIPM20.test(line))
+    .filter((line) => RE_SOURE.test(line)); // Soure tem que citar Soure ou o 8º BPM
+
+  for (const key of Object.keys(MAX_LINES) as Array<keyof Sections>) {
+    if (sections[key].length > MAX_LINES[key]) sections[key] = sections[key].slice(0, MAX_LINES[key]);
+  }
+};
+
 const bullets = (items: string[], emptyText: string) =>
   items.length === 0 ? `• ${emptyText}` : items.map((i) => `• ${i}`).join("\n");
 
@@ -617,6 +653,7 @@ Deno.serve(async (req) => {
         sections[key] = unique(sections[key]);
       }
       dedupeAgainstSections(sections);
+      enforceLimits(sections);
       messages.push({ title: doc.title, text: buildMessage(buildHeader(doc.title, bgDate), sections) });
     });
 
