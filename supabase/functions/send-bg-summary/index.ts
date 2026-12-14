@@ -1,6 +1,9 @@
 // Resumo do BG por IA, enviado no WhatsApp apenas para os destinatários
 // marcados com `summary = true`. O PDF completo continua indo para todos.
 //
+// Um resumo POR DOCUMENTO (regra do prompt: nunca misturar documentos), com o
+// formato final montado aqui — o layout não depende do humor do modelo.
+//
 // Secrets: OPENAI_API_KEY (obrigatório), OPENAI_MODEL (opcional),
 //          WHATSAPI_SERVER_URL / WHATSAPI_INSTANCE_TOKEN / WHATSAPI_INSTANCE_NAME
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -20,17 +23,54 @@ const json = (data: unknown, status = 200) =>
 const fetchWithTimeout = (input: string, init: RequestInit, ms: number): Promise<Response> =>
   fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
 
-// Limites para não estourar tempo/memória nem a conta da API.
 const MAX_DOCS = 5;
-const MAX_CHARS_PER_DOC = 45_000;
-const MAX_PROMPT_CHARS = 120_000;
+const MAX_CHARS_PER_DOC = 220_000; // ~55k tokens, cabe no contexto do modelo
 
-interface SendItem {
-  url: string;
-  title: string;
-  isAdit?: boolean;
-  number?: string | null;
+// ── Prompt ───────────────────────────────────────────────────────────
+
+const SYSTEM_PROMPT = `Você vai ler o Boletim Geral (BG) da Polícia Militar do Pará (PMPA) e entregar um resumo curto e direto, sempre no mesmo formato.
+
+CONTEXTO
+O destinatário é o Capitão Willames Cezar Braga Muniz, comandante da 20ª CIPM, que abrange Muaná e Ponta de Pedras, subordinada ao CPR XI (CPR 11). De segunda a sexta, depois das 19h, o BG é publicado com determinações, transferências, exonerações e nomeações. Ele não quer abrir o PDF e procurar item por item: leia o documento inteiro e reporte só o que importa, de forma sucinta.
+
+Você recebe UM documento por vez. Nunca misture conteúdos de documentos diferentes.
+
+O QUE PROCURAR NO DOCUMENTO INTEIRO
+1. Nome dele: Willames, Willames Cezar Braga Muniz (também pode aparecer grafado "César") ou Muniz. Cuidado com homônimos (ex.: SD Willames Pena Santos, 2º SGT Marcelo Muniz de Barros): se aparecer um homônimo, avise que não é ele.
+2. 20ª CIPM, incluindo Muaná e Ponta de Pedras (no PDF, "Ponta de / Pedras" pode vir quebrado em duas linhas; e "Ponta de Pedras" como nome de rua/avenida em outra cidade NÃO é o município — não reporte). Prioridade: transferências, exonerações, nomeações e determinações envolvendo a unidade ou seus policiais.
+3. CPR XI (também grafado CPR 11 ou CPR-XI).
+4. Soure, que faz parte do CPR XI (inclui o 8º BPM). Soure é bem sucinto: elogios só como contagem ("12 elogios"), sem teor e sem nomes. Outros eventos de Soure (transferência, audiência etc.) em uma linha breve.
+5. Todas as exonerações e transferências de oficiais da PMPA inteira, de tenente a coronel, incluindo nomeações, dispensas de função de comando e subcomando e quem passa a responder interinamente por comando. Resuma como: exonerado/transferido de X para Y / assumiu o comando de Y / respondendo pelo comando de Y, sempre com a página.
+   - Excluir: praças, aspirantes, "transferir férias" e concessões de trânsito/instalação referentes a transferências antigas já publicadas.
+
+REGRAS
+- Seja sucinto: UMA linha por item, no máximo ~20 palavras, com a página (ex.: "p. 41").
+- NUNCA copie o parágrafo do BG. Cite a norma pelo número e diga o efeito. Nível de detalhe esperado:
+  "OS 058/2026 – Operação Festas Seguras em Muaná (22–31/12), 50 GCJO (p. 31)"
+  "Port. 123/2026 – Transferência do Cap. Silva do 1º BPM para o CPR XI (p. 12)"
+- Não repita na seção do nome o que já estiver nas outras seções. Em "nome" vai só o que trata dele especificamente (citação, elogio, designação, dispensa, transferência). Se ele apenas assina ou aprova atos já listados, escreva uma linha: "assinou/aprovou os atos da 20ª CIPM (p. XX)".
+- Audiências: informe data, hora, local e quem foi intimado.
+- Elogios: os da 20ª CIPM e do CPR XI podem ser resumidos em uma linha; os de Soure, só a contagem.
+- Não invente nada: só reporte o que estiver no documento. Se algo estiver ilegível ou ambíguo, diga isso em vez de chutar.
+
+SAÍDA
+Responda SOMENTE um objeto JSON válido, sem markdown e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
+{"nome": [], "cipm20": [], "cpr11": [], "soure": [], "exoneracoes": []}`;
+
+interface Sections {
+  nome: string[];
+  cipm20: string[];
+  cpr11: string[];
+  soure: string[];
+  exoneracoes: string[];
 }
+
+const EMPTY_SECTIONS = (): Sections => ({ nome: [], cipm20: [], cpr11: [], soure: [], exoneracoes: [] });
+
+const asList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [];
+
+// ── Extração e IA ────────────────────────────────────────────────────
 
 const downloadPdf = async (url: string, supabaseUrl: string, serviceKey: string): Promise<Uint8Array> => {
   const res = await fetchWithTimeout(
@@ -49,33 +89,155 @@ const downloadPdf = async (url: string, supabaseUrl: string, serviceKey: string)
   return new Uint8Array(await res.arrayBuffer());
 };
 
+/** Texto com marcação de página — o resumo precisa citar "p. N". */
 const pdfToText = async (bytes: Uint8Array): Promise<string> => {
   const pdf = await getDocumentProxy(bytes);
-  const { text } = await extractText(pdf, { mergePages: true });
-  return String(text ?? "");
+  const { text } = await extractText(pdf, { mergePages: false });
+  const pages = Array.isArray(text) ? text : [String(text ?? "")];
+  return pages
+    .map((pageText, i) => `\n\n=== PÁGINA ${i + 1} ===\n${pageText}`)
+    .join("")
+    .slice(0, MAX_CHARS_PER_DOC);
 };
 
-const buildPrompt = (bgDate: string, docs: Array<{ title: string; text: string }>) => {
-  const body = docs
-    .map((d) => `### ${d.title}\n${d.text.slice(0, MAX_CHARS_PER_DOC)}`)
-    .join("\n\n")
-    .slice(0, MAX_PROMPT_CHARS);
+const summarizeDoc = async (
+  apiKey: string,
+  model: string,
+  doc: { title: string; text: string },
+): Promise<Sections> => {
+  const res = await fetchWithTimeout(
+    "https://api.openai.com/v1/chat/completions",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: `Documento: ${doc.title}\n${doc.text}` },
+        ],
+      }),
+    },
+    120_000,
+  );
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
+
+  const raw = String(data?.choices?.[0]?.message?.content ?? "");
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`resposta não é JSON: ${raw.slice(0, 120)}`);
+  }
+
+  return {
+    nome: asList(parsed.nome),
+    cipm20: asList(parsed.cipm20),
+    cpr11: asList(parsed.cpr11),
+    soure: asList(parsed.soure),
+    exoneracoes: asList(parsed.exoneracoes),
+  };
+};
+
+// ── Montagem da mensagem ─────────────────────────────────────────────
+
+const MONTHS: Record<string, string> = {
+  JAN: "01", FEV: "02", MAR: "03", ABR: "04", MAI: "05", JUN: "06",
+  JUL: "07", AGO: "08", SET: "09", OUT: "10", NOV: "11", DEZ: "12",
+};
+
+/** Cabeçalho a partir do título do documento. */
+const buildHeader = (title: string, fallbackDate: string): string => {
+  const numero = title.match(/N[.º°\s]*(\d+)/i)?.[1] ?? "";
+  const roman = title.match(/N[.º°\s]*\d+\s*(I{1,3}|IV|V)\b/)?.[1] ?? "";
+  const m = title.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/i);
+  const data = m ? `${m[1].padStart(2, "0")}/${MONTHS[m[2].toUpperCase()] ?? "??"}/${m[3]}` : fallbackDate;
+
+  if (/^ADIT/i.test(title.trim())) {
+    const theme = title.split(/\s[-—–]\s/).slice(1).join(" - ").trim();
+    const suffix = [roman ? `${numero} ${roman}` : numero].filter(Boolean).join(" ");
+    return `📋 Aditamento ao BG nº ${suffix || "—"}, de ${data}${theme ? ` — ${theme}` : ""}`;
+  }
+  return `📋 BG nº ${numero || "—"}, de ${data}`;
+};
+
+const unique = (items: string[]) => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const key = item.toLowerCase().replace(/\s+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+};
+
+/** Números de norma citados numa linha ("OS 058/2026", "Port. 123/2026"). */
+const normTokens = (line: string): string[] =>
+  (line.match(/\b\d{2,4}\s*\/\s*20\d{2}\b/g) ?? []).map((t) => t.replace(/\s+/g, ""));
+
+/**
+ * Tira da seção do nome o que já está listado nas outras seções: se a linha
+ * cita a mesma norma (OS/Portaria) que aparece em 20ª CIPM/CPR XI/Soure, ela é
+ * repetição — o nome do comandante aparece nesses atos porque ele os assinou.
+ */
+const dedupeAgainstSections = (sections: Sections) => {
+  const others = new Set(
+    [...sections.cipm20, ...sections.cpr11, ...sections.soure, ...sections.exoneracoes]
+      .flatMap((line) => normTokens(line)),
+  );
+  if (others.size === 0) return;
+
+  const before = sections.nome.length;
+  sections.nome = sections.nome.filter((line) => {
+    const tokens = normTokens(line);
+    return tokens.length === 0 || !tokens.some((t) => others.has(t));
+  });
+
+  // Se tudo o que havia sobre ele era assinatura de atos já listados, diz isso
+  // em vez de "nada" — o fato de ele ter assinado continua sendo informação.
+  if (before > 0 && sections.nome.length === 0) {
+    sections.nome = ["assinou/aprovou os atos já listados abaixo"];
+  }
+};
+
+const isDocumentEmpty = (sections: Sections) =>
+  (Object.keys(sections) as Array<keyof Sections>).every((k) => sections[k].length === 0);
+
+const bullets = (items: string[], emptyText: string) =>
+  items.length === 0 ? `• ${emptyText}` : items.map((i) => `• ${i}`).join("\n");
+
+const buildMessage = (header: string, sections: Sections): string => {
+  // Documento sem nada: uma linha basta — mandar o template inteiro é ruído.
+  if (isDocumentEmpty(sections)) return `${header}\n• nada de relevante.`;
 
   return [
-    {
-      role: "system",
-      content:
-        "Você resume Boletins Gerais da Polícia Militar do Pará para um oficial da 20ª Companhia " +
-        "Independente. Escreva em português do Brasil, direto, sem introdução e sem markdown. " +
-        "Use no máximo 8 linhas curtas, cada uma começando com '• '. " +
-        "Priorize: determinações, prazos, movimentação de pessoal, férias, escalas, " +
-        "alterações que afetam a 20ª CIPM ou o serviço operacional. " +
-        "Ignore expediente rotineiro, protocolo e agradecimentos. " +
-        "Se nada for relevante, responda apenas: 'Sem alterações relevantes.'",
-    },
-    { role: "user", content: `Boletim de ${bgDate}.\n\n${body}` },
-  ];
+    header,
+    "",
+    `👤 SEU NOME:`,
+    bullets(sections.nome, "nada"),
+    "",
+    `🛡️ 20ª CIPM:`,
+    bullets(sections.cipm20, "nada"),
+    "",
+    `🏛️ CPR XI:`,
+    bullets(sections.cpr11, "nada"),
+    "",
+    `📍 SOURE:`,
+    bullets(sections.soure, "nada"),
+    "",
+    `➖➖➖➖➖➖➖➖`,
+    `🔄 EXONERAÇÕES / TRANSFERÊNCIAS`,
+    bullets(sections.exoneracoes, "Nenhuma."),
+  ].join("\n");
 };
+
+// ── Handler ──────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -95,15 +257,18 @@ Deno.serve(async (req) => {
     const bgDate = String(body.bgDate ?? new Date().toLocaleDateString("pt-BR"));
     const force = Boolean(body.force);
     const test = Boolean(body.test);
+    const dryRun = Boolean(body.dryRun); // monta as mensagens e devolve, sem enviar
 
-    const items: SendItem[] = (Array.isArray(body.items) ? body.items : [])
-      .map((it: SendItem) => ({ url: String(it?.url ?? ""), title: String(it?.title ?? "Boletim Geral") }))
-      .filter((it: SendItem) => it.url)
+    const items = (Array.isArray(body.items) ? body.items : [])
+      .map((it: { url?: string; title?: string }) => ({
+        url: String(it?.url ?? ""),
+        title: String(it?.title ?? "Boletim Geral"),
+      }))
+      .filter((it: { url: string }) => it.url)
       .slice(0, MAX_DOCS);
 
     if (items.length === 0) return json({ error: "Nenhum item para resumir" }, 400);
 
-    // Quem recebe o resumo (além do PDF)
     const { data: recipients, error: recErr } = await supabase
       .from("whatsapp_recipients")
       .select("id, name, phone, active, summary")
@@ -115,7 +280,7 @@ Deno.serve(async (req) => {
       return json({ complete: true, skipped: true, reason: "Nenhum destinatário marcado para receber resumo", sent: 0 });
     }
 
-    // 1. Texto de cada PDF
+    // 1. Texto de cada PDF, com marcação de página
     const docs: Array<{ title: string; text: string }> = [];
     const errors: string[] = [];
     for (const item of items) {
@@ -136,11 +301,10 @@ Deno.serve(async (req) => {
       return json({ error: "Não foi possível extrair texto dos PDFs", details: errors }, 502);
     }
 
-    // Modo teste: só mostra o que foi extraído, sem IA e sem envio
     if (test) {
       return json({
         test: true,
-        docs: docs.map((d) => ({ title: d.title, chars: d.text.length, preview: d.text.slice(0, 300) })),
+        docs: docs.map((d) => ({ title: d.title, chars: d.text.length, preview: d.text.slice(0, 240) })),
         recipients: recipients.map((r) => r.name),
         errors,
         hasOpenAIKey: Boolean(openaiKey),
@@ -155,9 +319,8 @@ Deno.serve(async (req) => {
       return json({ error: "WHATSAPI_SERVER_URL ou WHATSAPI_INSTANCE_TOKEN não configurados" }, 500);
     }
 
-    // 2. Um resumo por dia (não por arquivo), para não repetir a mesma leitura
     const summaryKey = `resumo:${bgDate}`;
-    if (!force) {
+    if (!force && !dryRun) {
       const { data: seen } = await supabase
         .from("notification_log")
         .select("bg_date")
@@ -166,55 +329,57 @@ Deno.serve(async (req) => {
       if (seen) return json({ complete: true, alreadySent: true, skipped: true, sent: 0 });
     }
 
-    const aiRes = await fetchWithTimeout(
-      "https://api.openai.com/v1/chat/completions",
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          messages: buildPrompt(bgDate, docs),
-        }),
-      },
-      90_000,
-    );
+    // 2. Uma chamada de IA por documento, em paralelo (documentos não se misturam)
+    const settled = await Promise.allSettled(docs.map((d) => summarizeDoc(openaiKey, model, d)));
 
-    const aiData = await aiRes.json().catch(() => ({}));
-    if (!aiRes.ok) {
-      const detail = aiData?.error?.message ?? `HTTP ${aiRes.status}`;
-      return json({ error: `OpenAI: ${detail}` }, 502);
-    }
+    const messages: Array<{ title: string; text: string }> = [];
+    settled.forEach((result, idx) => {
+      const doc = docs[idx];
+      if (result.status === "rejected") {
+        errors.push(`${doc.title}: ${result.reason instanceof Error ? result.reason.message : "falha na IA"}`);
+        return;
+      }
+      const sections = result.value;
+      for (const key of Object.keys(sections) as Array<keyof Sections>) {
+        sections[key] = unique(sections[key]);
+      }
+      dedupeAgainstSections(sections);
+      messages.push({ title: doc.title, text: buildMessage(buildHeader(doc.title, bgDate), sections) });
+    });
 
-    const summary = String(aiData?.choices?.[0]?.message?.content ?? "").trim();
-    if (!summary) return json({ error: "Resposta vazia da IA" }, 502);
+    if (messages.length === 0) return json({ error: "A IA não conseguiu resumir nenhum documento", details: errors }, 502);
 
-    // 3. Envio no WhatsApp, só para quem está marcado
-    const message = `📝 Resumo do BG de ${bgDate}\n\n${summary}`;
-    const results: Array<{ phone: string; success: boolean; error?: string }> = [];
+    if (dryRun) return json({ dryRun: true, messages: messages.map((m) => m.text), errors });
+
+    // 3. Envio: por destinatário, na ordem dos documentos
+    const results: Array<{ phone: string; docs: number; success: boolean; error?: string }> = [];
     let sent = 0;
 
     for (const r of recipients) {
-      let ok = false;
+      let okCount = 0;
       let errMsg: string | undefined;
-      try {
-        const res = await fetchWithTimeout(
-          `${wapiUrl}/send/text`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", token: wapiToken },
-            body: JSON.stringify({ number: r.phone, text: message, instance: instanceName }),
-          },
-          30_000,
-        );
-        ok = res.ok;
-        if (!ok) errMsg = (await res.text().catch(() => "")).slice(0, 300);
-      } catch (e) {
-        errMsg = e instanceof Error ? e.message : "erro no envio";
+
+      for (const msg of messages) {
+        try {
+          const res = await fetchWithTimeout(
+            `${wapiUrl}/send/text`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", token: wapiToken },
+              body: JSON.stringify({ number: r.phone, text: msg.text, instance: instanceName }),
+            },
+            30_000,
+          );
+          if (res.ok) okCount++;
+          else if (!errMsg) errMsg = (await res.text().catch(() => "")).slice(0, 300);
+        } catch (e) {
+          if (!errMsg) errMsg = e instanceof Error ? e.message : "erro no envio";
+        }
+        await new Promise((r2) => setTimeout(r2, 600));
       }
-      if (ok) sent++;
-      results.push({ phone: r.phone, success: ok, error: errMsg });
-      await new Promise((r2) => setTimeout(r2, 400));
+
+      if (okCount > 0) sent++;
+      results.push({ phone: r.phone, docs: okCount, success: okCount === messages.length, error: errMsg });
     }
 
     if (sent > 0) {
@@ -223,7 +388,10 @@ Deno.serve(async (req) => {
         .upsert({ bg_date: summaryKey, sent_count: sent }, { onConflict: "bg_date", ignoreDuplicates: true });
     }
 
-    return json({ success: sent > 0, complete: sent === recipients.length, sent, summary, results, errors }, sent > 0 ? 200 : 502);
+    return json(
+      { success: sent > 0, complete: sent === recipients.length, sent, messages: messages.map((m) => m.text), results, errors },
+      sent > 0 ? 200 : 502,
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro desconhecido";
     console.error("send-bg-summary error:", msg);
