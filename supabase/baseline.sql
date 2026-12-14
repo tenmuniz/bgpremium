@@ -128,7 +128,7 @@ create or replace function public.apply_bg_check_schedule()
 returns text
 language plpgsql
 security definer
-set search_path = public, cron, vault, extensions
+set search_path = public, cron, vault, net
 as $$
 declare
   v_interval int;
@@ -157,7 +157,7 @@ begin
   end if;
 
   v_command := format(
-    'select extensions.http_post(url := %L, headers := %L::jsonb, body := %L::jsonb);',
+    'select net.http_post(url := %L, headers := %L::jsonb, body := %L::jsonb);',
     v_url || '/functions/v1/check-bg-notify',
     json_build_object('Authorization', 'Bearer ' || v_key, 'Content-Type', 'application/json')::text,
     '{}'
