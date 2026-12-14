@@ -135,6 +135,27 @@ const splitPages = (text: string): Array<{ n: number; body: string }> => {
   }));
 };
 
+// ── Títulos do documento ─────────────────────────────────────────────
+// Um nome solto numa lista de 30 páginas não diz nada: a IA preenche o vazio
+// inventando ("apto ao serviço ativo" numa relação de convocados do CAP).
+// Aqui a gente acha os títulos e leva junto o que explica cada trecho.
+const HEADING_START =
+  /^(ANEXO|EDITAL|PORTARIA|RESOLUÇÃO|INSTRUÇÃO|●|PARTE|CAPÍTULO|TÍTULO|SEÇÃO|CAP\b|CURSO|PROCESSO|OFÍCIO|DESPACHO|RETIFICAÇÃO|CONVOCA|RELAÇÃO)/i;
+
+const isHeading = (line: string): boolean => {
+  const t = line.trim();
+  if (t.length < 4 || t.length > 100) return false;
+  if (/\bRG\b/i.test(t)) return false; // linha de militar, não título
+  if (/^\d+\s/.test(t)) return false; // item numerado de lista
+  if (/^BOLETIM GERAL/i.test(t)) return false; // cabeçalho repetido em toda página
+  if (HEADING_START.test(t)) return true;
+
+  const letters = t.replace(/[^A-Za-zÀ-ÿ]/g, "");
+  if (letters.length < 5) return false;
+  const upper = (t.match(/[A-ZÀ-Þ]/g) ?? []).length;
+  return upper / letters.length > 0.8;
+};
+
 /** Trechos do documento que interessam, com a página — encontrados por código. */
 const locate = (text: string): Record<keyof Sections, string[]> => {
   const res: Record<keyof Sections, string[]> = {
@@ -146,6 +167,30 @@ const locate = (text: string): Record<keyof Sections, string[]> => {
   };
 
   const pages = splitPages(text);
+
+  // Títulos do documento inteiro, em ordem: (página, linha) → texto.
+  const headings: Array<{ page: number; line: number; text: string }> = [];
+  for (const page of pages) {
+    const lines = page.body.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (isHeading(lines[i])) headings.push({ page: page.n, line: i, text: lines[i].trim() });
+    }
+  }
+
+  /** Último título antes deste ponto do documento — é o que explica o trecho. */
+  const sectionAt = (page: number, line: number): string => {
+    let found = "";
+    for (const h of headings) {
+      if (h.page < page || (h.page === page && h.line <= line)) found = h.text;
+      else break;
+    }
+    return found;
+  };
+
+  // Título maior do documento (edital, curso, processo): é o que dá sentido a
+  // uma seção como "RELAÇÃO DE CONVOCADOS" — sem ele não se sabe convocado
+  // para quê.
+  const docTitle = headings.slice(0, 4).map((h) => h.text).join(" | ");
 
   for (let pi = 0; pi < pages.length; pi++) {
     const page = pages[pi];
@@ -215,7 +260,10 @@ const locate = (text: string): Record<keyof Sections, string[]> => {
           if (prev) prefix = `FIM DA PÁGINA ANTERIOR:\n${prev}\n[...]\n`;
         }
 
-        res[key].push(`[p. ${page.n}]\n${prefix}${block}`);
+        const section = sectionAt(page.n, a);
+        const sectionLine = section ? `SEÇÃO DO DOCUMENTO: ${section}\n` : "";
+        const titleLine = docTitle && docTitle !== section ? `TÍTULO DO DOCUMENTO: ${docTitle}\n` : "";
+        res[key].push(`[p. ${page.n}]\n${titleLine}${sectionLine}${prefix}${block}`);
       }
     }
   }
@@ -252,6 +300,7 @@ SÓ desses trechos.
 - NÃO acrescente nada que não esteja nos trechos. Se o trecho não diz o motivo, não invente o motivo.
 - Use a palavra do documento: se diz FALTA, escreva FALTA; se diz APTO, escreva APTO. Não troque por outra coisa.
 - Se o trecho for uma relação/anexo, diga o que é a relação conforme o CABEÇALHO DA PÁGINA (ex.: "relação de convocados", "cronograma"). Se o cabeçalho não disser, escreva só o que está escrito. NUNCA invente um parecer ("apto ao serviço ativo") que não esteja no texto.
+- Cada trecho vem com a SEÇÃO DO DOCUMENTO: é o título que explica o que é aquela lista ou aquele ato. Use isso para dizer o que o militar está fazendo ali (convocado para curso, inspeção de saúde, elogio, audiência, dispensa). Se a seção não bastar, escreva só o que está escrito.
 - Nome de pessoa por extenso, como no trecho. Se o trecho traz um militar, ele entra.
 - Um militar por linha, com o resultado dele. Dois militares, duas linhas.
 - Cada Ordem de Serviço é uma linha própria: número da OS, operação, município, datas e GCJO.
@@ -521,7 +570,8 @@ const enforceLimits = (sections: Sections) => {
 
   sections.soure = dropRepeated([...sections.cipm20, ...sections.cpr11], sections.soure)
     .filter((line) => !RE_CIPM20.test(line))
-    .filter((line) => RE_SOURE.test(line)); // Soure tem que citar Soure ou o 8º BPM
+    .filter((line) => RE_SOURE.test(line)) // Soure tem que citar Soure ou o 8º BPM
+    .filter((line) => !/f[ée]rias/i.test(line)); // férias não é o que acontece no comando
 
   // Exoneração/transferência é de oficial: praça não entra, nem que venha
   // de carona no contexto de um bloco. Férias também não é exoneração.
