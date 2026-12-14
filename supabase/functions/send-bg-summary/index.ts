@@ -102,9 +102,12 @@ ${OUTPUT_SPEC}`;
 // localiza aqui é o código: determinístico, não esquece e não inventa. A IA
 // entra só na etapa 2, para interpretar o que foi encontrado.
 const RE_NOME = /WILLAMES|MUNIZ/i;
-const RE_CIPM20 = /20\s*[ªa°º]?\s*CIPM|MUAN[AÁ]|PONTA\s+DE\s+PEDRAS/i;
-const RE_CPR11 = /CPR\s*[-–]?\s*(XI|11)\b/i;
-const RE_SOURE = /SOURE|8\s*[ºo°]\s*BPM/i;
+// Variações que aparecem no BG: "20ª CIPM", "20 CIPM", "20º CIPM",
+// "VIGÉSIMA CIPM", "20ª COMPANHIA", e o município (às vezes sem acento).
+const RE_CIPM20 =
+  /20\s*[ªa°ºo]?\s*CIPM|VIG[ÉE]SIMA\s+CIPM|20\s*[ªa°ºo]?\s*COMPANHIA|MUAN[AÁ]|PONTA\s+DE\s+PEDRAS/i;
+const RE_CPR11 = /CPR\s*[-–]?\s*(XI|11)\b|CPRXI/i;
+const RE_SOURE = /SOURE|8\s*[ºo°]?\s*BPM|OITAVO\s+BPM/i;
 const RE_EXON =
   /EXONERA|TRANSFERID|TRANSFERIR|TRANSFERÊNCIA|NOMEAR|NOMEADO|DISPENSAR|DISPENSADO|RESPONDER\s+PELO/i;
 
@@ -398,6 +401,26 @@ const callAI = async (
     throw new Error(`resposta não é JSON: ${raw.slice(0, 120)}`);
   }
 };
+
+/**
+ * Relatório de cobertura: quantas páginas foram lidas e quantos trechos o
+ * código achou em cada seção. Serve para desconfiar do resumo quando um
+ * documento grande volta com zero trechos.
+ */
+const coverageOf = (docs: Array<{ title: string; text: string }>) =>
+  docs.map((d) => {
+    const blocks = locate(d.text);
+    const keys = Object.keys(blocks) as Array<keyof Sections>;
+    const counts = Object.fromEntries(keys.map((k) => [k, blocks[k].length]));
+    const total = keys.reduce((n, k) => n + blocks[k].length, 0);
+    return {
+      title: d.title,
+      pages: splitPages(d.text).length,
+      blocks: counts,
+      total,
+      warning: total === 0 ? "nenhum trecho encontrado neste documento" : undefined,
+    };
+  });
 
 const formatQuotes = (q: Record<keyof Sections, string[]>): string =>
   (Object.keys(q) as Array<keyof Sections>)
@@ -771,7 +794,7 @@ Deno.serve(async (req) => {
 
     if (messages.length === 0) return json({ error: "A IA não conseguiu resumir nenhum documento", details: errors }, 502);
 
-    if (dryRun) return json({ dryRun: true, messages: messages.map((m) => m.text), errors });
+    if (dryRun) return json({ dryRun: true, messages: messages.map((m) => m.text), coverage: coverageOf(docs), errors });
 
     // 3. Envio: por destinatário, na ordem dos documentos
     const results: Array<{ phone: string; docs: number; success: boolean; error?: string }> = [];
@@ -811,7 +834,15 @@ Deno.serve(async (req) => {
     }
 
     return json(
-      { success: sent > 0, complete: sent === recipients.length, sent, messages: messages.map((m) => m.text), results, errors },
+      {
+        success: sent > 0,
+        complete: sent === recipients.length,
+        sent,
+        messages: messages.map((m) => m.text),
+        results,
+        coverage: coverageOf(docs),
+        errors,
+      },
       sent > 0 ? 200 : 502,
     );
   } catch (e) {
