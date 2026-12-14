@@ -23,7 +23,7 @@ const json = (data: unknown, status = 200) =>
 const fetchWithTimeout = (input: string, init: RequestInit, ms: number): Promise<Response> =>
   fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
 
-const MAX_DOCS = 5;
+const MAX_DOCS = 10; // um dia chega a ter 7 documentos (BG + 6 aditamentos)
 // Sem corte: o BG passa de 100 páginas e o que ficava depois do limite (às
 // vezes uma audiência de militar da unidade) simplesmente desaparecia.
 const MAX_CHARS_PER_DOC = 1_000_000;
@@ -554,24 +554,44 @@ const MAX_LINES: Record<keyof Sections, number> = {
 
 /** O mesmo fato não sai em duas seções, e CPR XI/Soure não esticam. */
 const enforceLimits = (sections: Sections) => {
-  const dropRepeated = (higher: string[], lower: string[]): string[] => {
-    const sigs = higher.map(signature);
+  /** Duas linhas falam do mesmo assunto se compartilham N palavras-chave. */
+  const overlaps = (a: string, b: string, min: number): boolean => {
+    const sa = signature(a);
+    const sb = signature(b);
+    let hits = 0;
+    for (const t of sa) if (sb.has(t)) {
+      hits++;
+      if (hits >= min) return true;
+    }
+    return false;
+  };
+
+  const dropRelated = (higher: string[], lower: string[], min: number): string[] =>
+    lower.filter((line) => !higher.some((h) => overlaps(line, h, min)));
+
+  /** Mesma norma (OS 057/2026) em duas seções é o mesmo fato repetido. */
+  const dropSameNorm = (higher: string[], lower: string[]): string[] => {
+    const norms = new Set(higher.flatMap(normTokens));
+    if (norms.size === 0) return lower;
     return lower.filter((line) => {
-      const s = signature(line);
-      return !sigs.some((h) => sameFact(s, h));
+      const t = normTokens(line);
+      return t.length === 0 || !t.some((x) => norms.has(x));
     });
   };
 
   // 20ª CIPM > CPR XI > Soure: o mais específico manda. Linha do CPR XI que
   // cita a 20ª CIPM, Muaná ou Ponta de Pedras é conteúdo da 20ª CIPM.
-  sections.cpr11 = dropRepeated(sections.cipm20, sections.cpr11)
+  sections.cpr11 = dropSameNorm(sections.cipm20, sections.cpr11)
     .filter((line) => !RE_CIPM20.test(line))
     .filter((line) => RE_CPR11.test(line)); // CPR XI tem que citar o CPR XI
+  sections.cpr11 = dropRelated(sections.cipm20, sections.cpr11, 4);
+  sections.cpr11 = dropRelated(sections.exoneracoes, sections.cpr11, 5);
 
-  sections.soure = dropRepeated([...sections.cipm20, ...sections.cpr11], sections.soure)
+  sections.soure = dropSameNorm([...sections.cipm20, ...sections.cpr11], sections.soure)
     .filter((line) => !RE_CIPM20.test(line))
     .filter((line) => RE_SOURE.test(line)) // Soure tem que citar Soure ou o 8º BPM
     .filter((line) => !/f[ée]rias/i.test(line)); // férias não é o que acontece no comando
+  sections.soure = dropRelated([...sections.cipm20, ...sections.cpr11], sections.soure, 4);
 
   // Exoneração/transferência é de oficial: praça não entra, nem que venha
   // de carona no contexto de um bloco. Férias também não é exoneração.
@@ -581,6 +601,12 @@ const enforceLimits = (sections: Sections) => {
 
   // Férias não muda comando: não entra no CPR XI.
   sections.cpr11 = sections.cpr11.filter((line) => !/f[ée]rias/i.test(line));
+
+  // Linha que não diz nada não vai para o WhatsApp.
+  const USELESS = /sem destaque|sem altera[çc][ãa]o|nada de relevante|consta em rela[çc][ãa]o de militares/i;
+  for (const key of Object.keys(sections) as Array<keyof Sections>) {
+    sections[key] = sections[key].filter((line) => !USELESS.test(line));
+  }
 
   for (const key of Object.keys(MAX_LINES) as Array<keyof Sections>) {
     if (sections[key].length > MAX_LINES[key]) sections[key] = sections[key].slice(0, MAX_LINES[key]);
