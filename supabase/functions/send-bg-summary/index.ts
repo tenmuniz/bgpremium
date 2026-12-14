@@ -33,60 +33,51 @@ const CONTEXT = `Você vai ler o Boletim Geral (BG) da Polícia Militar do Pará
 CONTEXTO
 O destinatário é o Capitão Willames Cezar Braga Muniz, comandante da 20ª CIPM, que abrange Muaná e Ponta de Pedras, subordinada ao CPR XI (CPR 11). De segunda a sexta, depois das 19h, o BG é publicado com determinações, transferências, exonerações e nomeações. Ele não quer abrir o PDF e procurar item por item: leia o documento inteiro e reporte só o que importa, de forma sucinta.
 
-Você recebe UM documento por vez. Nunca misture conteúdos de documentos diferentes.`;
+Você recebe UM documento por vez. Nunca misture conteúdos de documentos diferentes.
 
-const CRITERIA = `O QUE PROCURAR NO DOCUMENTO INTEIRO
-1. Nome dele: Willames, Willames Cezar Braga Muniz (também pode aparecer grafado "César") ou Muniz. Cuidado com homônimos (ex.: SD Willames Pena Santos, 2º SGT Marcelo Muniz de Barros): se aparecer um homônimo, avise que não é ele.
-2. 20ª CIPM, incluindo Muaná e Ponta de Pedras (no PDF, "Ponta de / Pedras" pode vir quebrado em duas linhas; e "Ponta de Pedras" como nome de rua/avenida em outra cidade NÃO é o município — não reporte). Prioridade: transferências, exonerações, nomeações e determinações envolvendo a unidade ou seus policiais.
-3. CPR XI (também grafado CPR 11 ou CPR-XI).
-4. Soure, que faz parte do CPR XI (inclui o 8º BPM). Soure é bem sucinto: elogios só como contagem ("12 elogios"), sem teor e sem nomes. Outros eventos de Soure (transferência, audiência etc.) em uma linha breve. Não repita o MESMO fato em SOURE e em CPR XI — mas OS e ordens de operação do 8º BPM vão em CPR XI, não em SOURE. Se este documento não tiver nada de Soure, escreva "nada": jamais repita uma contagem que não esteja neste documento.
-5. Todas as exonerações e transferências de oficiais da PMPA inteira, de tenente a coronel, incluindo nomeações, dispensas de função de comando e subcomando e quem passa a responder interinamente por comando. Resuma como: exonerado/transferido de X para Y / assumiu o comando de Y / respondendo pelo comando de Y, sempre com a página.
-   - Excluir: praças, aspirantes, "transferir férias" e concessões de trânsito/instalação referentes a transferências antigas já publicadas.
+Você INTERPRETA o texto. Não transcreve, não copia parágrafo, não faz busca por palavra: leia, entenda e diga em poucas palavras o que muda na prática.`;
 
-NOMEIE O ATO CORRETAMENTE
-- Inspeção médica é lista de APTO / FALTA / DEIXA DE SER INSPECIONADO. NÃO é elogio.
-- Elogio é elogio. Dispensa é dispensa. Afastamento é afastamento. Escala é escala. Não troque o nome do ato.
-- NOME DE PESSOA SEMPRE POR EXTENSO, exatamente como está no BG. Você não sabe o nome de guerra do militar, então nunca abrevie, nunca apelide e nunca invente: escreva o nome completo.
-- Cada militar é uma linha própria, com o resultado DELE. Se dois militares têm resultados diferentes, são duas linhas — nunca junte numa só.
-  Ex.: "🏥 SD *Nome Completo do Militar* (RG 00000): *FALTA* na inspeção médica · p. XX"
-       "🏥 SD *Outro Nome Completo* (RG 00000): *APTO* na inspeção médica · p. XX"
-- Só agrupe pessoas na mesma linha quando o resultado for idêntico para todas.
+const CRITERIA = `AS CINCO SEÇÕES — e só elas
 
-FORMATO E ESTILO (vale para cada linha)
-- ATENÇÃO: os exemplos abaixo mostram só o FORMATO. Nunca copie deles número, nome, norma, página ou contagem — use exclusivamente o que estiver no documento. Exemplo é molde, não é dado.
-- Negrito no WhatsApp é *asterisco simples*. NUNCA use **dois asteriscos** — aparece literal na tela.
-- Comece cada linha com um emoji do assunto: 🚔 operação/serviço, 👮 pessoal, 📄 norma, ⚖️ judicial, 🎖️ elogio, 📅 prazo, 🏥 saúde.
-- MÁXIMO ~15 palavras por linha. O que não muda decisão não entra. Se cortar fosse perder informação (nome, RG, resultado), passe de 15 — mas não encha de contexto.
-- INTERPRETE, não transcreva. Diga o efeito prático em vez de copiar "que tem como finalidade...".
-  Ruim: "Aprovação da Ordem de Serviço n.º 000/0000, expedida pelo Comando da 20ª CIPM, que tem como finalidade empenhar policiamento referente à Operação X, com a aprovação de 00 Gratificações Complementares de Jornada Operacional..."
-  Bom: "🚔 *OS 000/0000*: Operação X em *Município*, 00–00/00 · *00 GCJO* · p. XX"
-- Agrupe itens repetidos: 3 ou mais do mesmo assunto viram uma linha só ("🚔 *N OS* de operações em Muaná e Ponta de Pedras · p. XX"). Exceção: OS da própria 20ª CIPM ficam uma linha cada — cada uma tem data e GCJO próprios e ele precisa ver todas.
-- Destaque em *negrito*: número da norma, nomes de pessoas, unidade, datas e quantidades.
+1) nome — SEU NOME
+Qualquer menção a Willames Cezar Braga Muniz, Willames ou Muniz: citação, elogio, designação, dispensa, transferência, promoção.
+Homônimo não é ele (outro Willames ou outro Muniz de unidade diferente): avise que não é ele.
+Sem menção: "nada".
 
-PROFUNDIDADE POR SEÇÃO
-- 👤 SEU NOME e 🛡️ 20ª CIPM: é o que ele precisa de verdade. Pode detalhar — data, GCJO, nome, página.
-- 🏛️ CPR XI, 📍 SOURE e 🔄 EXONERAÇÕES / TRANSFERÊNCIAS: só o suficiente para ele saber o que está acontecendo. Uma linha curta por item, sem explicar, sem contexto, sem nomes de terceiros. Se houver muitos itens do mesmo tipo, agrupe numa linha só.
-  Ex. CPR XI: "🚔 *OS 000/0000*: Operação X no CPR XI · 000 GCJO · p. XX"
-  Ex. Soure: "🎖️ *N elogios* ao 8º BPM · p. XX"
-  Ex. Exoneração: "👮 *Cap. Fulano*: 1º BPM → CPR XI · p. XX"
-- Em Soure, elogios são SÓ a quantidade. Nunca o teor, nunca nomes.
-- No CPR XI, se houver 3 ou mais OS, escreva UMA linha só: "🚔 *OS 229 a 234/2026*: operações do 8º BPM · 153 GCJO · p. 32-33". Nunca liste OS uma por uma no CPR XI.
-- Documento longo (manual, doutrina, resolução, regulamento): o ato de aprovação em si SEMPRE entra — número da resolução, órgão, o que foi aprovado e a página. É o que interessa; o conteúdo do manual não.
-- Norma da PMPA inteira (resolução, portaria, doutrina, manual) que não é de uma unidade específica: uma linha na seção 🏛️ CPR XI começando com 📄. Nunca na seção de exonerações.
-- Nunca reaproveite um número de outra linha (GCJO, dias de afastamento) como se fosse contagem de elogios. Se o documento não tem elogios, escreva "nada" — não invente uma contagem.
+2) cipm20 — 20ª CIPM
+Tudo que envolve a 20ª CIPM, Muaná ou Ponta de Pedras: policiais da unidade, ordens de serviço, elogios, inspeção médica, afastamento, determinação, escala.
+Um militar por linha, com o resultado dele. Nome completo como está no BG.
+Sem nada: "nada".
 
-REGRAS
-- UMA linha por item, sempre com a página ao final (ex.: "p. 41"). A página é aquela onde o item realmente está — nunca uma faixa larga tipo "p. 1-63".
-- Se o nome dele não aparecer no documento, escreva exatamente "nada" nessa seção. Nunca escreva "não citado", "não mencionado" ou parecido: isso é ruído.
-- Nunca repita o mesmo fato em duas linhas — nem na mesma seção, nem em seções diferentes. Junte em uma linha só.
-- Não economize a ponto de perder item: se o documento tem QUALQUER coisa da 20ª CIPM (elogio, dispensa, afastamento, OS, determinação, inspeção médica), isso aparece na seção 20ª CIPM. "nada" só quando realmente não há nada.
-- Não repita na seção do nome o que já estiver nas outras seções. Em "nome" vai só o que trata dele especificamente (citação, elogio, designação, dispensa, transferência). Se ele apenas assina ou aprova atos já listados, escreva uma linha: "assinou/aprovou os atos da 20ª CIPM (p. XX)".
-- Audiências: informe data, hora, local e quem foi intimado.
-- Elogios: os da 20ª CIPM e do CPR XI podem ser resumidos em uma linha; os de Soure, só a contagem.
-- Não invente nada: só reporte o que estiver no documento. Se algo estiver ilegível ou ambíguo, diga isso em vez de chutar.
-- CONFERÊNCIA FINAL, antes de responder: releia cada linha contra o texto e confirme (a) nome completo igual ao do BG, (b) RG igual, (c) resultado igual, (d) página certa, (e) o nome do ato certo. Se qualquer item não bater, corrija. É melhor uma linha a mais do que uma pessoa faltando.
+3) exoneracoes — EXONERAÇÕES / TRANSFERÊNCIAS
+Só OFICIAIS, de Tenente a Coronel, de qualquer unidade da PMPA: exonerado, transferido, nomeado, dispensado de comando, respondendo pelo comando.
+Formato: quem, de onde para onde.
+NÃO entram praças, aspirantes, férias, trânsito, instalação.
+Sem nada: "Nenhuma."
 
-`;
+4) cpr11 — CPR XI (MUITO SUCINTO)
+No máximo 3 linhas. Só o que muda algo no comando da região.
+Sem nada: "nada".
+
+5) soure — SOURE (MUITO SUCINTO)
+Uma linha. Elogios: só a quantidade. Um fato relevante: uma linha.
+Sem nada: "nada".
+
+O QUE NUNCA ENTRA
+- outro batalhão ou unidade que não seja 20ª CIPM, CPR XI ou Soure
+- praça em exoneração ou transferência
+- manual, doutrina, resolução interna, currículo, contrato, licitação
+- audiência judicial
+- qualquer coisa que não caiba nas cinco seções acima`;
+
+const FORMAT = `COMO ESCREVER CADA LINHA
+- Emoji no começo: 🚔 serviço/operação, 👮 pessoal, 🏥 saúde, 🎖️ elogio, 📄 norma.
+- Negrito no WhatsApp é *asterisco simples*. Nunca **dois**.
+- Curto: ~15 palavras. O que não muda decisão não entra.
+- Termine com a página: "· p. 41". A página onde o item está, não uma faixa.
+- Nome de pessoa por extenso, como no BG. Nunca abrevie nem invente nome de guerra.
+- Não repita o mesmo fato em duas seções.
+- Os exemplos deste prompt mostram formato, não dados: não copie número, nome nem página deles.`;
 
 const OUTPUT_SPEC = `Responda SOMENTE um objeto JSON válido, sem markdown em volta e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
 {"nome": [], "cipm20": [], "cpr11": [], "soure": [], "exoneracoes": []}
@@ -97,28 +88,148 @@ const SYSTEM_PROMPT = `${CONTEXT}
 
 ${CRITERIA}
 
+${FORMAT}
+
 SAÍDA
 ${OUTPUT_SPEC}`;
 
-// Segunda passada: audita o rascunho contra o documento e devolve a versão
-// final. Uma passada só deixa item para trás, e o comandante não pode perder
-// nada — é melhor uma linha a mais do que um militar faltando.
-const VERIFY_PROMPT = `${CONTEXT}
+// ── Etapa 1: localizar (código, não IA) ──────────────────────────────
+// A IA não consegue varrer 63 páginas sem esquecer item ou duplicar. Quem
+// localiza aqui é o código: determinístico, não esquece e não inventa. A IA
+// entra só na etapa 2, para interpretar o que foi encontrado.
+const RE_NOME = /WILLAMES|MUNIZ/i;
+const RE_CIPM20 = /20\s*[ªa°º]?\s*CIPM|MUAN[AÁ]|PONTA\s+DE\s+PEDRAS/i;
+const RE_CPR11 = /CPR\s*[-–]?\s*(XI|11)\b/i;
+const RE_SOURE = /SOURE|8\s*[ºo°]\s*BPM/i;
+const RE_EXON =
+  /EXONERA|TRANSFERID|TRANSFERIR|TRANSFERÊNCIA|NOMEAR|NOMEADO|DISPENSAR|DISPENSADO|RESPONDER\s+PELO/i;
+
+// Só interessa exoneração/transferência de OFICIAL (Tenente a Coronel).
+const OFFICER_RE =
+  /\b(CEL|CORONEL|TEN\s*CEL|TENENTE[- ]CORONEL|MAJ|MAJOR|CAP|CAPIT[ÃA]O|1[ºo°]\s*TEN|2[ºo°]\s*TEN|TENENTE)\b/i;
+
+const MAX_BLOCKS = 40; // por seção, para não estourar o contexto
+const CONTEXT_LINES = 3; // linhas antes e depois do trecho encontrado
+
+const splitPages = (text: string): Array<{ n: number; body: string }> => {
+  const re = /=== PÁGINA (\d+) ===/g;
+  const marks: Array<{ n: number; start: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) marks.push({ n: Number(m[1]), start: m.index, end: m.index + m[0].length });
+
+  return marks.map((mark, i) => ({
+    n: mark.n,
+    body: text.slice(mark.end, i + 1 < marks.length ? marks[i + 1].start : text.length),
+  }));
+};
+
+/** Trechos do documento que interessam, com a página — encontrados por código. */
+const locate = (text: string): Record<keyof Sections, string[]> => {
+  const res: Record<keyof Sections, string[]> = {
+    nome: [],
+    cipm20: [],
+    cpr11: [],
+    soure: [],
+    exoneracoes: [],
+  };
+
+  for (const page of splitPages(text)) {
+    const lines = page.body.split("\n");
+    const pageHasOfficer = OFFICER_RE.test(page.body);
+    const picks: Record<keyof Sections, Set<number>> = {
+      nome: new Set(),
+      cipm20: new Set(),
+      cpr11: new Set(),
+      soure: new Set(),
+      exoneracoes: new Set(),
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const targets: Array<keyof Sections> = [];
+
+      // Cada trecho cai em UMA seção territorial só — a mais específica.
+      // É isso que impede o mesmo fato de sair em 20ª CIPM e em CPR XI.
+      if (RE_CIPM20.test(line)) targets.push("cipm20");
+      else if (RE_CPR11.test(line)) targets.push("cpr11");
+      else if (RE_SOURE.test(line)) targets.push("soure");
+
+      if (RE_NOME.test(line)) targets.push("nome");
+      if (pageHasOfficer && RE_EXON.test(line)) targets.push("exoneracoes");
+
+      for (const t of targets) {
+        const from = Math.max(0, i - CONTEXT_LINES);
+        const to = Math.min(lines.length - 1, i + CONTEXT_LINES);
+        for (let j = from; j <= to; j++) picks[t].add(j);
+      }
+    }
+
+    // Janelas sobrepostas viram um bloco contíguo só: sem texto repetido,
+    // que é o que fazia o redator comprimir tudo numa frase vaga.
+    for (const key of Object.keys(picks) as Array<keyof Sections>) {
+      const idx = [...picks[key]].sort((a, b) => a - b);
+      if (idx.length === 0) continue;
+
+      const ranges: Array<[number, number]> = [];
+      let start = idx[0];
+      let prev = idx[0];
+      for (const n of idx.slice(1)) {
+        if (n === prev + 1) {
+          prev = n;
+          continue;
+        }
+        ranges.push([start, prev]);
+        start = n;
+        prev = n;
+      }
+      ranges.push([start, prev]);
+
+      for (const [a, b] of ranges) {
+        if (res[key].length >= MAX_BLOCKS) break;
+        const block = lines.slice(a, b + 1).join("\n").replace(/\n{2,}/g, "\n").trim();
+        if (block) res[key].push(`[p. ${page.n}]\n${block}`);
+      }
+    }
+  }
+
+  // Uma seção mais ampla que só repete o que já está numa mais específica é
+  // descartada: 20ª CIPM > CPR XI > Soure. Sem isso o mesmo fato sai duas vezes.
+  const dropRepeats = (higher: string[], lower: string[]): string[] => {
+    const sigs = higher.map(signature);
+    return lower.filter((block) => {
+      const s = signature(block);
+      return !sigs.some((h) => sameFact(s, h));
+    });
+  };
+
+  res.cpr11 = dropRepeats(res.cipm20, res.cpr11);
+  res.soure = dropRepeats([...res.cipm20, ...res.cpr11], res.soure);
+
+  return res;
+};
+
+// ── Etapa 2: escrever a partir dos trechos ───────────────────────────
+const WRITE_PROMPT = `${CONTEXT}
 
 ${CRITERIA}
 
-CONFERÊNCIA (sua tarefa agora)
-Você recebe o texto do documento e um resumo JÁ FEITO dele. Audite esse resumo e devolva a versão final, completa e correta.
-1. Percorra o documento inteiro, página por página, procurando TODO item que se encaixe nas seções acima.
-2. Para cada item encontrado, veja se o resumo já o tem.
-3. Faltou? ACRESCENTE. Nome, RG, resultado, ato ou página errada? CORRIJA.
-4. NÃO APAGUE item do resumo só porque você não o achou de primeira: procure outra vez, página por página. Só remova o que for comprovadamente invenção (número, nome ou página que não existe no documento).
-5. Não invente. Na dúvida entre incluir e omitir, INCLUA: ele prefere uma linha a mais do que um item faltando.
-6. NÃO DESAGRUPE: se um item já está representado por uma linha agrupada ("*6 OS* do 8º BPM · 153 GCJO · p. 32-33"), ele NÃO falta. Não troque uma linha agrupada por seis.
-7. Respeite a profundidade por seção: CPR XI, SOURE e EXONERAÇÕES continuam curtos, mesmo que o documento tenha muitos itens deles.
-8. Se o rascunho inventou algo que não está no documento (contagem, página, nome, norma), REMOVA. Exemplo típico: repetir uma contagem de elogios que não existe neste documento.
+${FORMAT}
 
-Devolva as listas COMPLETAS: o que já estava certo + o que você acrescentou ou corrigiu.
+Você recebe TRECHOS LITERAIS do documento, já separados por seção, cada um com a página.
+Eles foram encontrados por busca no texto — então podem ter sobrado trechos que não
+interessam, e podem faltar detalhes que estão fora do trecho. Escreva o resumo a partir
+SÓ desses trechos.
+
+- Interprete o trecho e diga o efeito em poucas palavras. Não copie o trecho inteiro.
+- NÃO acrescente nada que não esteja nos trechos. Se o trecho não diz o motivo, não invente o motivo.
+- Use a palavra do documento: se diz FALTA, escreva FALTA; se diz APTO, escreva APTO. Não troque por outra coisa.
+- Nome de pessoa por extenso, como no trecho. Se o trecho traz um militar, ele entra.
+- Um militar por linha, com o resultado dele. Dois militares, duas linhas.
+- Cada Ordem de Serviço é uma linha própria: número da OS, operação, município, datas e GCJO.
+- Cada trecho já vem na seção certa: não repita o mesmo fato em outra seção.
+- Trecho que não é da seção (outro batalhão, outro estado, praça em exoneração, manual): ignore.
+- Cada seção recebe só os trechos dela. Trecho de uma seção não vaza para outra.
+- Seção com "(nada)" ou só com trechos irrelevantes: escreva "nada" (ou "Nenhuma." em exoneracoes).
 
 SAÍDA
 ${OUTPUT_SPEC}`;
@@ -210,33 +321,34 @@ const callAI = async (
   }
 };
 
+const formatQuotes = (q: Record<keyof Sections, string[]>): string =>
+  (Object.keys(q) as Array<keyof Sections>)
+    .map((k) => `=== ${k} ===\n${q[k].length === 0 ? "(nada)" : q[k].join("\n")}`)
+    .join("\n\n");
+
 /**
- * Duas passadas por documento:
- *   1. resume;
- *   2. audita o resumo contra o documento inteiro e devolve a versão completa.
- * Se a auditoria falhar, vale o rascunho — melhor um resumo imperfeito do que
- * nenhum.
+ * Duas etapas por documento:
+ *   1. LOCALIZAR — o código acha os trechos relevantes, com a página;
+ *   2. ESCREVER — a IA interpreta SÓ esses trechos.
+ * A IA não varre o documento inteiro: é isso que impede esquecer item,
+ * duplicar linha e inventar o que não está escrito.
  */
 const summarizeDoc = async (
   apiKey: string,
   model: string,
   doc: { title: string; text: string },
 ): Promise<Sections> => {
-  const source = `Documento: ${doc.title}\n${doc.text}`;
-  const draft = toSections(await callAI(apiKey, model, SYSTEM_PROMPT, source));
+  const blocks = locate(doc.text);
+  const total = (Object.keys(blocks) as Array<keyof Sections>).reduce((n, k) => n + blocks[k].length, 0);
+  if (total === 0) return EMPTY_SECTIONS();
 
-  try {
-    const audit = await callAI(
-      apiKey,
-      model,
-      VERIFY_PROMPT,
-      `${source}\n\n=== RESUMO JÁ FEITO (audite e complete) ===\n${JSON.stringify(draft, null, 1)}`,
-    );
-    return toSections(audit);
-  } catch (e) {
-    console.error(`Auditoria falhou em "${doc.title}", usando o rascunho:`, e);
-    return draft;
-  }
+  const written = await callAI(
+    apiKey,
+    model,
+    WRITE_PROMPT,
+    `Documento: ${doc.title}\n\nTRECHOS LOCALIZADOS:\n${formatQuotes(blocks)}`,
+  );
+  return toSections(written);
 };
 
 // ── Montagem da mensagem ─────────────────────────────────────────────
@@ -458,6 +570,22 @@ Deno.serve(async (req) => {
 
     if (!openaiKey) {
       return json({ complete: true, skipped: true, reason: "OPENAI_API_KEY não configurada", sent: 0 });
+    }
+
+    // Depuração: mostra o que a localização encontrou, sem escrever nem enviar.
+    if (body.debugExtract) {
+      return json({
+        debugExtract: docs.map((d) => {
+          const blocks = locate(d.text);
+          return {
+            title: d.title,
+            counts: Object.fromEntries(
+              (Object.keys(blocks) as Array<keyof Sections>).map((k) => [k, blocks[k].length]),
+            ),
+            blocks: formatQuotes(blocks).slice(0, 3000),
+          };
+        }),
+      });
     }
     if (!wapiUrl || !wapiToken) {
       return json({ error: "WHATSAPI_SERVER_URL ou WHATSAPI_INSTANCE_TOKEN não configurados" }, 500);
