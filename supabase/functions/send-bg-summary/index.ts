@@ -39,23 +39,44 @@ O QUE PROCURAR NO DOCUMENTO INTEIRO
 1. Nome dele: Willames, Willames Cezar Braga Muniz (também pode aparecer grafado "César") ou Muniz. Cuidado com homônimos (ex.: SD Willames Pena Santos, 2º SGT Marcelo Muniz de Barros): se aparecer um homônimo, avise que não é ele.
 2. 20ª CIPM, incluindo Muaná e Ponta de Pedras (no PDF, "Ponta de / Pedras" pode vir quebrado em duas linhas; e "Ponta de Pedras" como nome de rua/avenida em outra cidade NÃO é o município — não reporte). Prioridade: transferências, exonerações, nomeações e determinações envolvendo a unidade ou seus policiais.
 3. CPR XI (também grafado CPR 11 ou CPR-XI).
-4. Soure, que faz parte do CPR XI (inclui o 8º BPM). Soure é bem sucinto: elogios só como contagem ("12 elogios"), sem teor e sem nomes. Outros eventos de Soure (transferência, audiência etc.) em uma linha breve.
+4. Soure, que faz parte do CPR XI (inclui o 8º BPM). Soure é bem sucinto: elogios só como contagem ("12 elogios"), sem teor e sem nomes. Outros eventos de Soure (transferência, audiência etc.) em uma linha breve. Não repita o MESMO fato em SOURE e em CPR XI — mas OS e ordens de operação do 8º BPM vão em CPR XI, não em SOURE. Se este documento não tiver nada de Soure, escreva "nada": jamais repita uma contagem que não esteja neste documento.
 5. Todas as exonerações e transferências de oficiais da PMPA inteira, de tenente a coronel, incluindo nomeações, dispensas de função de comando e subcomando e quem passa a responder interinamente por comando. Resuma como: exonerado/transferido de X para Y / assumiu o comando de Y / respondendo pelo comando de Y, sempre com a página.
    - Excluir: praças, aspirantes, "transferir férias" e concessões de trânsito/instalação referentes a transferências antigas já publicadas.
 
+FORMATO E ESTILO (vale para cada linha)
+- Negrito no WhatsApp é *asterisco simples*. NUNCA use **dois asteriscos** — aparece literal na tela.
+- Comece cada linha com um emoji do assunto: 🚔 operação/serviço, 👮 pessoal, 📄 norma, ⚖️ judicial, 🎖️ elogio, 📅 prazo, 🏥 saúde.
+- MÁXIMO 15 palavras por linha. O que não muda decisão não entra.
+- INTERPRETE, não transcreva. Diga o efeito prático em vez de copiar "que tem como finalidade...".
+  Ruim: "Aprovação da Ordem de Serviço n.º 058/2026, expedida pelo Comando da 20ª CIPM, que tem como finalidade empenhar policiamento referente à Operação Festas Seguras 2026, com a aprovação de 50 Gratificações Complementares de Jornada Operacional..."
+  Bom: "🚔 *OS 058/2026*: Festas Seguras em *Muaná*, 22–31/12 · *50 GCJO* · p. 31"
+- Agrupe itens repetidos: 3 ou mais do mesmo assunto viram uma linha só ("🚔 *5 OS* de operações em Muaná e Ponta de Pedras · p. 31-32"). Exceção: OS da própria 20ª CIPM ficam uma linha cada — cada uma tem data e GCJO próprios e ele precisa ver todas.
+- Destaque em *negrito*: número da norma, nomes de pessoas, unidade, datas e quantidades.
+
+PROFUNDIDADE POR SEÇÃO
+- 👤 SEU NOME e 🛡️ 20ª CIPM: é o que ele precisa de verdade. Pode detalhar — data, GCJO, nome, página.
+- 🏛️ CPR XI, 📍 SOURE e 🔄 EXONERAÇÕES / TRANSFERÊNCIAS: só o suficiente para ele saber o que está acontecendo. Uma linha curta por item, sem explicar, sem contexto, sem nomes de terceiros.
+  Ex. CPR XI: "🚔 *OS 084/2026*: Polícia Mais Forte no CPR XI · 465 GCJO · p. 32"
+  Ex. Soure: "🎖️ *12 elogios* ao 8º BPM · p. 51"
+  Ex. Exoneração: "👮 *Cap. Silva*: 1º BPM → CPR XI · p. 12"
+- Em Soure, elogios são SÓ a quantidade. Nunca o teor, nunca nomes.
+- Nunca reaproveite um número de outra linha (GCJO, dias de afastamento) como se fosse contagem de elogios.
+
 REGRAS
-- Seja sucinto: UMA linha por item, no máximo ~20 palavras, com a página (ex.: "p. 41").
-- NUNCA copie o parágrafo do BG. Cite a norma pelo número e diga o efeito. Nível de detalhe esperado:
-  "OS 058/2026 – Operação Festas Seguras em Muaná (22–31/12), 50 GCJO (p. 31)"
-  "Port. 123/2026 – Transferência do Cap. Silva do 1º BPM para o CPR XI (p. 12)"
+- UMA linha por item, sempre com a página ao final (ex.: "p. 41"). A página é aquela onde o item realmente está — nunca uma faixa larga tipo "p. 1-63".
+- Se o nome dele não aparecer no documento, escreva exatamente "nada" nessa seção. Nunca escreva "não citado", "não mencionado" ou parecido: isso é ruído.
+- Nunca repita o mesmo fato em duas linhas — nem na mesma seção, nem em seções diferentes. Junte em uma linha só.
+- Não economize a ponto de perder item: se o documento tem QUALQUER coisa da 20ª CIPM (elogio, dispensa, afastamento, OS, determinação, inspeção médica), isso aparece na seção 20ª CIPM. "nada" só quando realmente não há nada.
 - Não repita na seção do nome o que já estiver nas outras seções. Em "nome" vai só o que trata dele especificamente (citação, elogio, designação, dispensa, transferência). Se ele apenas assina ou aprova atos já listados, escreva uma linha: "assinou/aprovou os atos da 20ª CIPM (p. XX)".
 - Audiências: informe data, hora, local e quem foi intimado.
 - Elogios: os da 20ª CIPM e do CPR XI podem ser resumidos em uma linha; os de Soure, só a contagem.
 - Não invente nada: só reporte o que estiver no documento. Se algo estiver ilegível ou ambíguo, diga isso em vez de chutar.
 
 SAÍDA
-Responda SOMENTE um objeto JSON válido, sem markdown e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
-{"nome": [], "cipm20": [], "cpr11": [], "soure": [], "exoneracoes": []}`;
+Responda SOMENTE um objeto JSON válido, sem markdown em volta e sem texto fora do JSON, com exatamente estas chaves, cada uma uma lista de strings (lista vazia quando não houver nada):
+{"nome": [], "cipm20": [], "cpr11": [], "soure": [], "exoneracoes": []}
+
+Cada string é UMA linha já pronta para o WhatsApp, com emoji, negrito *simples* e a página. Não inclua o marcador "•" (ele é adicionado depois).`;
 
 interface Sections {
   nome: string[];
@@ -160,9 +181,9 @@ const buildHeader = (title: string, fallbackDate: string): string => {
   if (/^ADIT/i.test(title.trim())) {
     const theme = title.split(/\s[-—–]\s/).slice(1).join(" - ").trim();
     const suffix = [roman ? `${numero} ${roman}` : numero].filter(Boolean).join(" ");
-    return `📋 Aditamento ao BG nº ${suffix || "—"}, de ${data}${theme ? ` — ${theme}` : ""}`;
+    return `📋 *Aditamento ao BG nº ${suffix || "—"}*, de ${data}${theme ? ` — ${theme}` : ""}`;
   }
-  return `📋 BG nº ${numero || "—"}, de ${data}`;
+  return `📋 *BG nº ${numero || "—"}*, de ${data}`;
 };
 
 const unique = (items: string[]) => {
@@ -208,6 +229,54 @@ const dedupeAgainstSections = (sections: Sections) => {
 
 const isDocumentEmpty = (sections: Sections) =>
   (Object.keys(sections) as Array<keyof Sections>).every((k) => sections[k].length === 0);
+
+// ── Redes de segurança (o modelo às vezes escorrega) ─────────────────
+
+/** "não citado", "0 elogios"… — o usuário quer "nada", não ruído. */
+const NOISE = /n[ãa]o\s+(?:foi\s+)?(?:citad|mencionad|aparec|consta|registrad)|\b0\s+elogios?\b/i;
+
+const STOPWORDS = new Set([
+  "dos", "das", "para", "por", "com", "que", "uma", "num", "pela", "pelo",
+  "aos", "nas", "nos", "sao", "foi", "tem", "como", "mais", "seu", "sua", "the",
+]);
+
+/** Palavras significativas, sem emoji/negrito/pontuação — para comparar linhas. */
+const signature = (line: string): Set<string> =>
+  new Set(
+    line
+      .replace(/[*_~`]/g, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !STOPWORDS.has(w)),
+  );
+
+/** true se as duas linhas falam essencialmente do mesmo fato (Jaccard). */
+const sameFact = (a: Set<string>, b: Set<string>): boolean => {
+  if (a.size === 0 || b.size === 0) return false;
+  let hits = 0;
+  for (const t of a) if (b.has(t)) hits++;
+  return hits / (a.size + b.size - hits) >= 0.6;
+};
+
+const cleanSections = (sections: Sections) => {
+  for (const key of Object.keys(sections) as Array<keyof Sections>) {
+    sections[key] = sections[key].filter((line) => !NOISE.test(line));
+  }
+
+  // Soure é subordinado ao CPR XI: o mesmo fato não pode sair nas duas seções.
+  const soure = sections.soure.map(signature);
+  if (soure.length > 0) {
+    sections.cpr11 = sections.cpr11.filter((line) => !soure.some((s) => sameFact(signature(line), s)));
+  }
+
+  // Elogio do 8º BPM/Soure pertence à seção SOURE — no CPR XI ele só duplica.
+  if (sections.soure.length > 0) {
+    sections.cpr11 = sections.cpr11.filter(
+      (line) => !(/elogio/i.test(line) && /soure|8[ºo]\s*bpm/i.test(line)),
+    );
+  }
+};
 
 const bullets = (items: string[], emptyText: string) =>
   items.length === 0 ? `• ${emptyText}` : items.map((i) => `• ${i}`).join("\n");
@@ -340,6 +409,7 @@ Deno.serve(async (req) => {
         return;
       }
       const sections = result.value;
+      cleanSections(sections);
       for (const key of Object.keys(sections) as Array<keyof Sections>) {
         sections[key] = unique(sections[key]);
       }
