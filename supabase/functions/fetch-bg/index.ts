@@ -74,7 +74,7 @@ async function gestorLogin(): Promise<string> {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ cpf, senha: senhaMd5 || (await md5Hex(senha)) }),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(40000), // Gestor.Web às vezes leva ~20 s para logar
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.token) {
