@@ -1,4 +1,4 @@
-// v2 onlyPhone
+// v3 interruptor whatsapp_enabled
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -117,6 +117,25 @@ Deno.serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(supabaseUrl, serviceKey);
+
+  // Interruptor do canal (bg_check_settings.whatsapp_enabled). Desligado, a
+  // função não envia nada e devolve complete=true, para o envio automático
+  // seguir só com o e-mail. A lógica abaixo continua intacta para religar.
+  const { data: channelCfg } = await supabase
+    .from("bg_check_settings")
+    .select("whatsapp_enabled")
+    .eq("id", 1)
+    .maybeSingle();
+  if (channelCfg?.whatsapp_enabled === false) {
+    return json({
+      skipped: true,
+      disabled: true,
+      complete: true,
+      sent: 0,
+      total: 0,
+      reason: "WhatsApp desligado nas configurações. O BG está saindo só por e-mail.",
+    });
+  }
 
   const wapiUrl = (Deno.env.get("WHATSAPI_SERVER_URL") ?? "").replace(/\/$/, "");
   const wapiToken = Deno.env.get("WHATSAPI_INSTANCE_TOKEN") ?? "";

@@ -490,67 +490,87 @@ Deno.serve(async (req) => {
       });
     }
 
-    // 4. Baixa apenas o arquivo necessário (um por execução, como no WhatsApp)
-    const neededTitle = pendingPairs[0].item.title;
-    const neededItem = items.find((it) => it.title === neededTitle)!;
-    let file: PreparedFile | null = null;
-    let downloadError = "Falha desconhecida no download";
+    // 4. Envia arquivo por arquivo dentro da mesma execução. Antes era um PDF
+    // por execução, e o cron (a cada 5 min) levava ~5 min entre um arquivo e
+    // outro. Agora segue para o próximo enquanto houver tempo; o que sobrar é
+    // retomado na próxima execução (a função continua idempotente).
+    // Só começa um arquivo novo se ainda houver folga para o download (até
+    // 60 s) caber no limite de execução da Edge Function.
+    const START_NEW_FILE_BEFORE_MS = 50_000;
+    const pendingTitles: string[] = [];
+    for (const p of pendingPairs) if (!pendingTitles.includes(p.item.title)) pendingTitles.push(p.item.title);
 
-    try {
-      file = await prepareFile(neededItem, supabaseUrl, serviceKey);
-    } catch (e) {
-      downloadError = e instanceof Error ? e.message : downloadError;
-      console.error(downloadError);
-    }
-
-    if (!file) {
-      return json({ error: "Falha ao baixar o arquivo", complete: false, provider, downloadErrors: [downloadError] }, 502);
-    }
-
-    const attach = file.base64.length <= MAX_ATTACHMENT_CHARS;
-    const { subject, text, html } = buildContent(file.title, bgDate, attach ? "attachment" : "too-large");
-    const attachment: Attachment | undefined = attach ? { filename: file.docName, base64: file.base64 } : undefined;
-
-    // 5. Envia para cada destinatário pendente deste arquivo
     let sent = 0;
     let failed = 0;
     let timedOut = false;
+    let attachedAll = true;
+    const downloadErrors: string[] = [];
     const results: Array<{ email: string; title: string; success: boolean; error?: string }> = [];
 
-    for (const pair of pendingPairs) {
-      if (pair.item.title !== neededTitle) continue;
-      if (Date.now() - started > TIME_BUDGET_MS) {
+    for (const [fileIdx, neededTitle] of pendingTitles.entries()) {
+      if (fileIdx > 0 && Date.now() - started > START_NEW_FILE_BEFORE_MS) {
         timedOut = true;
         break;
       }
+      const neededItem = items.find((it) => it.title === neededTitle)!;
 
-      const r = pair.recipient;
-      let ok = false;
-      let errMsg: string | undefined;
-
+      let file: PreparedFile | null = null;
       try {
-        await deliver(provider, { to: r.email, subject, text, html, attachment });
-        ok = true;
+        file = await prepareFile(neededItem, supabaseUrl, serviceKey);
       } catch (e) {
-        errMsg = e instanceof Error ? e.message : "Erro desconhecido";
+        const message = e instanceof Error ? e.message : "Falha desconhecida no download";
+        downloadErrors.push(message);
+        console.error(message);
+        continue; // tenta os outros arquivos; este volta na próxima execução
       }
 
-      if (ok) sent++;
-      else failed++;
+      const attach = file.base64.length <= MAX_ATTACHMENT_CHARS;
+      if (!attach) attachedAll = false;
+      const { subject, text, html } = buildContent(file.title, bgDate, attach ? "attachment" : "too-large");
+      const attachment: Attachment | undefined = attach ? { filename: file.docName, base64: file.base64 } : undefined;
 
-      results.push({ email: r.email, title: file.title, success: ok, error: errMsg });
+      // 5. Envia este arquivo para cada destinatário pendente
+      for (const pair of pendingPairs) {
+        if (pair.item.title !== neededTitle) continue;
+        if (Date.now() - started > TIME_BUDGET_MS) {
+          timedOut = true;
+          break;
+        }
 
-      const { error: logError } = await supabase.from("email_send_log").insert({
-        bg_date: bgDate,
-        bg_title: file.title,
-        recipient_email: r.email,
-        recipient_name: r.name,
-        success: ok,
-        error_message: errMsg ?? null,
-      });
-      if (logError) console.error("Falha ao registrar envio de e-mail:", logError.message);
+        const r = pair.recipient;
+        let ok = false;
+        let errMsg: string | undefined;
 
-      await sleep(300);
+        try {
+          await deliver(provider, { to: r.email, subject, text, html, attachment });
+          ok = true;
+        } catch (e) {
+          errMsg = e instanceof Error ? e.message : "Erro desconhecido";
+        }
+
+        if (ok) sent++;
+        else failed++;
+
+        results.push({ email: r.email, title: file.title, success: ok, error: errMsg });
+
+        const { error: logError } = await supabase.from("email_send_log").insert({
+          bg_date: bgDate,
+          bg_title: file.title,
+          recipient_email: r.email,
+          recipient_name: r.name,
+          success: ok,
+          error_message: errMsg ?? null,
+        });
+        if (logError) console.error("Falha ao registrar envio de e-mail:", logError.message);
+
+        // Pequena pausa entre envios para respeitar o limite do provedor
+        await sleep(300);
+      }
+      if (timedOut) break;
+    }
+
+    if (sent === 0 && failed === 0 && downloadErrors.length > 0) {
+      return json({ error: "Falha ao baixar o arquivo", complete: false, provider, downloadErrors }, 502);
     }
 
     // Falhas continuam pendentes (tentamos de novo na próxima execução) até
@@ -568,7 +588,8 @@ Deno.serve(async (req) => {
         sent,
         failed,
         abandoned,
-        attached: attach,
+        attached: attachedAll,
+        downloadErrors,
         recipients: recipients.length,
         total: items.length * recipients.length,
         results,

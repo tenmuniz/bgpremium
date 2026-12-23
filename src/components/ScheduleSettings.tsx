@@ -3,6 +3,7 @@ import { Loader2, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { supabase } from '@/integrations/supabase/client';
 
 interface Schedule {
@@ -10,6 +11,7 @@ interface Schedule {
   start_hour: number;
   end_hour: number;
   completed_date: string | null;
+  whatsapp_enabled?: boolean;
 }
 
 export function ScheduleSettings({ open }: { open: boolean }) {
@@ -36,6 +38,24 @@ export function ScheduleSettings({ open }: { open: boolean }) {
     setSaving(false);
     if (error || (data as { error?: string })?.error) return toast.error('Falha ao salvar');
     toast.success('Agendamento atualizado');
+  };
+
+  // Liga/desliga o envio do BG pelo WhatsApp (automático e botões do painel).
+  // Desligado, o BG sai só por e-mail; contatos e configuração ficam guardados.
+  const toggleWhatsApp = async (enabled: boolean) => {
+    if (!s) return;
+    const prev = s.whatsapp_enabled;
+    setS({ ...s, whatsapp_enabled: enabled });
+    const { data, error } = await supabase.functions.invoke('check-settings', {
+      body: { action: 'whatsapp', enabled },
+    });
+    if (error || (data as { error?: string })?.error) {
+      setS({ ...s, whatsapp_enabled: prev });
+      return toast.error('Falha ao mudar o WhatsApp');
+    }
+    toast.success(enabled ? 'WhatsApp ligado: o BG volta a sair por WhatsApp e e-mail' : 'WhatsApp desligado: o BG sai só por e-mail', {
+      description: 'Reabra o app para atualizar os botões da tela inicial.',
+    });
   };
 
   const num = (k: keyof Schedule, v: string) => s && setS({ ...s, [k]: Number(v) });
@@ -67,6 +87,15 @@ export function ScheduleSettings({ open }: { open: boolean }) {
           <p className="text-xs text-muted-foreground">
             Dias úteis, a partir do horário "Das" e seguindo até 3h da madrugada (o BG às vezes sai depois da meia-noite). Para sozinho 30 min após entregar o BG da noite.
           </p>
+          <label className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2">
+            <span className="text-sm">
+              Enviar também por WhatsApp
+              <span className="block text-xs text-muted-foreground">
+                {s.whatsapp_enabled ? 'Ligado: WhatsApp e e-mail.' : 'Desligado: o BG sai só por e-mail.'}
+              </span>
+            </span>
+            <Switch checked={s.whatsapp_enabled === true} onCheckedChange={toggleWhatsApp} />
+          </label>
           <Button size="sm" onClick={save} disabled={saving} className="w-full">
             {saving && <Loader2 className="w-4 h-4 animate-spin" />} Salvar agendamento
           </Button>

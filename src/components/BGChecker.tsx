@@ -49,6 +49,18 @@ export function BGChecker() {
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [testLoading, setTestLoading] = useState(false);
+  // Canal WhatsApp ligado/desligado (Configurações → Verificação automática).
+  // Começa desligado para não mostrar os botões antes de saber a configuração.
+  const [whatsappOn, setWhatsappOn] = useState(false);
+
+  useEffect(() => {
+    supabase.functions
+      .invoke('check-settings', { body: { action: 'get' } })
+      .then(({ data }) => {
+        setWhatsappOn((data as { settings?: { whatsapp_enabled?: boolean } })?.settings?.whatsapp_enabled === true);
+      })
+      .catch(() => setWhatsappOn(false));
+  }, []);
 
   // Check push subscription status on mount
   useEffect(() => {
@@ -357,11 +369,11 @@ export function BGChecker() {
     let done = 0;
     const errors: string[] = [];
 
-    toast.loading(`Enviando ${total} arquivo(s) por WhatsApp e e-mail…`, { id: toastId });
+    toast.loading(`Enviando ${total} arquivo(s) por ${whatsappOn ? 'WhatsApp e e-mail' : 'e-mail'}…`, { id: toastId });
 
     const runItem = async (item: BGItem) => {
       const [wa, em] = await Promise.allSettled([
-        sendWhatsApp(item, selectedDateStr),
+        whatsappOn ? sendWhatsApp(item, selectedDateStr) : Promise.resolve<ChannelResult>({ sent: 0, total: 0 }),
         sendEmail(item, selectedDateStr),
       ]);
 
@@ -403,7 +415,7 @@ export function BGChecker() {
       // WhatsApp e e-mail; a interpretação é feita fora, pelo Muse.
       const resumo = '';
 
-      toast.success(`WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}`, {
+      toast.success(whatsappOn ? `WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}` : `E-mail ${emSent}/${emTotal}`, {
         id: toastId,
         description: [...errors, resumo].filter(Boolean).join(' · ') || `${total} arquivo(s) enviados.`,
       });
@@ -614,7 +626,9 @@ export function BGChecker() {
                         ) : (
                           <Send className="w-4 h-4 mr-2" />
                         )}
-                        Enviar tudo — WhatsApp + e-mail ({matchedItems.length} arquivos)
+                        {whatsappOn
+                          ? `Enviar tudo — WhatsApp + e-mail (${matchedItems.length} arquivos)`
+                          : `Enviar tudo por e-mail (${matchedItems.length} arquivos)`}
                       </Button>
                     )}
 
@@ -661,6 +675,7 @@ export function BGChecker() {
                                 )}
                                 Baixar PDF
                               </Button>
+                              {whatsappOn && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -675,6 +690,7 @@ export function BGChecker() {
                                 )}
                                 WhatsApp
                               </Button>
+                              )}
                               <Button
                                 variant="outline"
                                 size="sm"

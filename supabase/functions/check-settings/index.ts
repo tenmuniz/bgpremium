@@ -30,6 +30,13 @@ Deno.serve(async (req) => {
   try {
     let cron = await bootstrapCron();
     const body = await req.json().catch(() => ({}));
+    if (body?.action === "whatsapp") {
+      if (typeof body.enabled !== "boolean") return json({ error: "Valor inválido" }, 400);
+      const { error } = await sb.from("bg_check_settings")
+        .update({ whatsapp_enabled: body.enabled, updated_at: new Date().toISOString() })
+        .eq("id", 1);
+      if (error) throw error;
+    }
     if (body?.action === "save") {
       const i = Number(body.interval_minutes), s = Number(body.start_hour), e = Number(body.end_hour);
       if (![i, s, e].every(Number.isInteger) || i < 5 || i > 60 || s < 0 || s > 23 || e < 1 || e > 24 || e <= s) {
@@ -44,7 +51,7 @@ Deno.serve(async (req) => {
       cron = (await bootstrapCron()) ?? cron;
     }
     const { data, error } = await sb.from("bg_check_settings")
-      .select("interval_minutes, start_hour, end_hour, completed_date").eq("id", 1).single();
+      .select("interval_minutes, start_hour, end_hour, completed_date, whatsapp_enabled").eq("id", 1).single();
     if (error) throw error;
     return json({ settings: data, cron });
   } catch (e) {
