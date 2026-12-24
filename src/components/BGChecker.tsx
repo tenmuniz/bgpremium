@@ -290,6 +290,7 @@ export function BGChecker() {
     recipients?: number;
     skipped?: boolean;
     reason?: string;
+    alreadyComplete?: boolean;
   };
 
   const invokeChannel = async (fn: string, body: Record<string, unknown>): Promise<ChannelResult> => {
@@ -300,14 +301,17 @@ export function BGChecker() {
     return r;
   };
 
-  const sendWhatsApp = (item: BGItem, bgDate: string) =>
-    invokeChannel('send-bg-whatsapp', { bgUrl: item.link, bgTitle: item.title, bgDate, force: true });
+  // force=true reenvia mesmo o que já saiu (botões de um arquivo só, que são
+  // reenvio de propósito). O "Enviar tudo" usa force=false: o servidor pula o
+  // que o envio automático já entregou, para ninguém receber o BG em dobro.
+  const sendWhatsApp = (item: BGItem, bgDate: string, force = true) =>
+    invokeChannel('send-bg-whatsapp', { bgUrl: item.link, bgTitle: item.title, bgDate, force });
 
-  const sendEmail = (item: BGItem, bgDate: string) =>
+  const sendEmail = (item: BGItem, bgDate: string, force = true) =>
     invokeChannel('send-bg-email', {
       bgDate,
       items: [{ url: item.link, title: item.title, isAdit: item.isAdit, number: item.number }],
-      force: true,
+      force,
     });
 
   const handleSendWhatsApp = async (item: BGItem) => {
@@ -367,14 +371,15 @@ export function BGChecker() {
     const msg = (e: unknown) => (e instanceof Error ? e.message : 'Erro desconhecido');
     let waSent = 0, waTotal = 0, emSent = 0, emTotal = 0;
     let done = 0;
+    let emAlready = 0;
     const errors: string[] = [];
 
     toast.loading(`Enviando ${total} arquivo(s) por ${whatsappOn ? 'WhatsApp e e-mail' : 'e-mail'}…`, { id: toastId });
 
     const runItem = async (item: BGItem) => {
       const [wa, em] = await Promise.allSettled([
-        whatsappOn ? sendWhatsApp(item, selectedDateStr) : Promise.resolve<ChannelResult>({ sent: 0, total: 0 }),
-        sendEmail(item, selectedDateStr),
+        whatsappOn ? sendWhatsApp(item, selectedDateStr, false) : Promise.resolve<ChannelResult>({ sent: 0, total: 0 }),
+        sendEmail(item, selectedDateStr, false),
       ]);
 
       if (wa.status === 'fulfilled') {
@@ -387,6 +392,7 @@ export function BGChecker() {
       if (em.status === 'fulfilled') {
         emSent += em.value.sent ?? 0;
         emTotal += em.value.total ?? 0;
+        if (em.value.alreadyComplete) emAlready++;
       } else {
         errors.push(`E-mail: ${msg(em.reason)}`);
       }
@@ -415,9 +421,20 @@ export function BGChecker() {
       // WhatsApp e e-mail; a interpretação é feita fora, pelo Muse.
       const resumo = '';
 
-      toast.success(whatsappOn ? `WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}` : `E-mail ${emSent}/${emTotal}`, {
+      if (!whatsappOn && emAlready === total && errors.length === 0) {
+        toast.success('Já enviado por e-mail', {
+          id: toastId,
+          description: `Os ${total} arquivo(s) já tinham saído no envio automático. Nada foi repetido.`,
+        });
+        return;
+      }
+
+      toast.success(whatsappOn ? `WhatsApp ${waSent}/${waTotal} · E-mail ${emSent}/${emTotal}` : `E-mail: ${emSent} enviado(s)`, {
         id: toastId,
-        description: [...errors, resumo].filter(Boolean).join(' · ') || `${total} arquivo(s) enviados.`,
+        description:
+          [...errors, emAlready ? `${emAlready} arquivo(s) já tinham saído e não foram repetidos` : '', resumo]
+            .filter(Boolean)
+            .join(' · ') || `${total} arquivo(s) enviados.`,
       });
     } catch (e) {
       toast.error('Falha ao enviar', { id: toastId, description: msg(e) });
